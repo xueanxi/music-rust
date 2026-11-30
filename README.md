@@ -43,8 +43,8 @@ tools/perf.ps1              # 五项性能预算（冷启动/扫描/出声/seek/
 ```
 
 当前数字：全局行覆盖率 91.5%，`music-core` 白名单 7 个文件 100%；release 稳态
-46.8 MB / 峰值 46.9 MB（900×600，5000 首）；冷启动 285 ms、5000 文件扫描 574 ms、
-点击出声 24 ms、seek 65 ms、保存 10 ms。基线见 [docs/memory-log.md](docs/memory-log.md)
+46.8 MB / 峰值 46.9 MB（900×600，5000 首）；冷启动 286 ms、5000 文件扫描 547 ms、
+点击出声 60 ms、seek 32 ms、保存 11 ms。基线见 [docs/memory-log.md](docs/memory-log.md)
 与 [docs/perf-log.md](docs/perf-log.md)。
 
 ## 文档
