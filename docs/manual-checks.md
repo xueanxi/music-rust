@@ -40,8 +40,17 @@
 | 期望 | 启动时不把该文件夹下曲目标缺失（文件夹 `unavailable`）；插回重扫后恢复正常；期间收藏不丢 |
 | 记录 | |
 
+## MC-5 WASAPI 冒烟（无窗口、静音）
+
+| 项 | 内容 |
+|---|---|
+| 前置 | 有默认输出设备；不需要人工听 |
+| 步骤 | `cargo test -p music-platform -- --ignored wasapi_smoke --nocapture` |
+| 期望 | 以 gain 0 播 1 s，位置前进 1.0 ± 0.1 s，无 DeviceInvalidated / DeviceChanged |
+| 记录 | 2026-11-30，commit 997e200：position = 1.0030 s，underruns = 1（最后一个样本排空，非错误），无设备事件 |
+
 ## 记录表
 
-| 日期 | 执行人 | commit | MC-1 | MC-2 | MC-3 | MC-4 | 备注 |
-|---|---|---|---|---|---|---|---|
-| | | | | | | | |
+| 日期 | 执行人 | commit | MC-1 | MC-2 | MC-3 | MC-4 | MC-5 | 备注 |
+|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | |

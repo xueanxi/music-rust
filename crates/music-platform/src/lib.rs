@@ -1,7 +1,33 @@
-//! Windows integration: audio output, windowing, fonts, single instance.
+//! Windows integration: atomic writes, fonts, window helpers, folder dialogs,
+//! monitor enumeration and single-instance coordination.
+//!
+//! Everything FFI lives here so `music-app` never writes `unsafe` Win32 code.
+//! No function creates or shows a window.
+
 #![allow(unused_crate_dependencies)]
 #![allow(unsafe_code)]
 
 pub mod audio;
+pub mod dialog;
+pub mod font;
+pub mod fs_atomic;
+pub mod monitor;
+pub mod single_instance;
+pub mod window;
+
+mod util;
 
 pub use audio::{create_sink, AudioSinkKind, WasapiSink};
+pub use dialog::pick_folders;
+pub use font::{load_from as load_system_cjk_from, load_system_cjk, SystemFont, SYSTEM_CJK_FONT};
+pub use fs_atomic::{FailPolicy, Win32Writer};
+pub use monitor::{Monitor, MonitorList, Rect};
+pub use single_instance::{
+    acquire, activate, clear_instance, mutex_name, read_instance, wait_for_instance,
+    write_instance, AcquireResult, InstanceInfo, SingleInstance, WM_APP_ACTIVATE,
+};
+pub use window::{
+    apply_dark_titlebar, dpi_to_scale, load_icon, logical_to_physical, physical_to_logical,
+    rect_touches_any_work_area, restore_rect, set_app_user_model_id, window_dpi, window_rect,
+    window_scale,
+};

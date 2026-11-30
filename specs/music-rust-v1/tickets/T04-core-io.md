@@ -21,7 +21,11 @@ impl StateRepo for JsonRepo<W> { ... }
 - 写失败 ≥3 次 → `RepoError::Write`；`AtomicWriter` 由平台实现，测试用 `FailingWriter` 覆盖 ACCESS_DENIED/SHARING_VIOLATION/只读。
 - 加载时过滤 `state.queue` 中不在库里的 id（P20）、重建 `favorites` 集合。
 
-### `scan.rs`
+### `scan/walker.rs`
+
+`FsWalker` 用 `walkdir` 实现 `DirWalker`：`follow_links(false)`（不跟 symlink/junction）、不可读项产出 `Err(WalkError)` 且继续、只收 `.mp3`（大小写不敏感）、长路径加 `\?\` 前缀、根目录中途消失不 panic。
+
+### `scan/mod.rs`
 
 ```rust
 pub struct ThreadedScanner { walker: Arc<dyn DirWalker>, reader: Arc<dyn MetadataReader>, workers: usize }

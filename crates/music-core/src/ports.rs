@@ -48,6 +48,9 @@ pub trait Transport: Send {
     fn set_gain(&mut self, gain: f32);
     fn position(&self) -> Duration;
     fn poll_event(&mut self) -> Option<AudioEvent>;
+    /// Default is a no-op; transports that own a sink must forward to it.
+    fn pause(&mut self) {}
+    fn resume(&mut self) {}
 }
 
 pub trait AudioSink: Send {
@@ -63,6 +66,12 @@ pub trait AudioSink: Send {
     /// across seeks.
     fn position(&self) -> Duration;
     fn poll_event(&mut self) -> Option<AudioEvent>;
+    /// Reversible endpoint stop: buffered audio is dropped and `position`
+    /// freezes, but the endpoint/thread stay alive so `resume` is cheap.
+    /// Default is a no-op so test doubles stay small; real sinks must override.
+    fn pause(&mut self) {}
+    fn resume(&mut self) {}
+    /// Final stop for a track change: drops the queue and re-anchors position.
     fn stop(&mut self);
 }
 
