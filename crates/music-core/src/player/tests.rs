@@ -280,6 +280,38 @@ fn volume_and_mute_update_the_transport_gain() {
 }
 
 #[test]
+fn shuffle_and_repeat_emit_a_mode_event() {
+    // The backend caches `PlayerState` and only rebuilds it on queue/track
+    // events, so without this event the two transport icons keep the old colour
+    // until the next track change.
+    let mut rig = Rig::new(&["a", "b"]);
+    assert_eq!(
+        rig.apply(Command::SetShuffle(true)),
+        vec![PlaybackEvent::ModeChanged {
+            repeat: RepeatMode::Off,
+            shuffle: true
+        }]
+    );
+    assert!(
+        rig.apply(Command::SetShuffle(true)).is_empty(),
+        "an unchanged shuffle must not spam events"
+    );
+    assert_eq!(
+        rig.apply(Command::SetRepeat(RepeatMode::All)),
+        vec![PlaybackEvent::ModeChanged {
+            repeat: RepeatMode::All,
+            shuffle: true
+        }]
+    );
+    assert!(
+        rig.apply(Command::SetRepeat(RepeatMode::All)).is_empty(),
+        "an unchanged repeat must not spam events"
+    );
+    assert_eq!(rig.player.queue().repeat(), RepeatMode::All);
+    assert!(rig.player.queue().shuffle());
+}
+
+#[test]
 fn delete_track_releases_the_current_decoder_and_removes_only_that_id() {
     let mut rig = Rig::new(&["a", "b", "c"]);
     let id = TrackId("a".into());

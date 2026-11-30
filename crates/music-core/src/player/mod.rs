@@ -168,8 +168,18 @@ impl PlayerCore {
                     muted: self.muted,
                 });
             }
-            Command::SetRepeat(repeat) => self.queue.set_repeat(repeat),
-            Command::SetShuffle(shuffle) => self.queue.set_shuffle(shuffle),
+            Command::SetRepeat(repeat) => {
+                if self.queue.repeat() != repeat {
+                    self.queue.set_repeat(repeat);
+                    self.emit_mode(&mut events);
+                }
+            }
+            Command::SetShuffle(shuffle) => {
+                if self.queue.shuffle() != shuffle {
+                    self.queue.set_shuffle(shuffle);
+                    self.emit_mode(&mut events);
+                }
+            }
             Command::QueueMove { from, to } => {
                 if self.queue.move_item(from, to) {
                     self.emit_queue(&mut events);
@@ -506,6 +516,16 @@ impl PlayerCore {
                 duration_ms: self.duration.map(millis),
             });
         }
+    }
+
+    /// Repeat and shuffle live in the queue but are drawn by the UI, so every
+    /// change has to travel as an event: the backend caches the snapshot and
+    /// only rebuilds it on `QueueChanged`/`TrackChanged`.
+    fn emit_mode(&self, events: &mut Vec<PlaybackEvent>) {
+        events.push(PlaybackEvent::ModeChanged {
+            repeat: self.queue.repeat(),
+            shuffle: self.queue.shuffle(),
+        });
     }
 
     fn emit_queue(&self, events: &mut Vec<PlaybackEvent>) {

@@ -280,6 +280,16 @@ impl LiveBackend {
                 self.player.volume = *volume;
                 self.player.muted = *muted;
             }
+            PlaybackEvent::ModeChanged { repeat, shuffle } => {
+                self.player.repeat = *repeat;
+                self.player.shuffle = *shuffle;
+                // `self.queue` is what `state_file()` persists and what
+                // `queue()` hands the UI, so it has to learn the new mode now
+                // rather than at the next track change.
+                self.queue.set_repeat(*repeat);
+                self.queue.set_shuffle(*shuffle);
+                self.save(SaveRequest::State);
+            }
             PlaybackEvent::QueueChanged { .. } | PlaybackEvent::TrackChanged { .. } => {
                 self.refresh_player_snapshot();
             }
@@ -670,6 +680,65 @@ mod tests {
 
         assert_eq!(backend.player().volume, 84);
         assert!(backend.player().muted);
+        assert!(backend.persist.shutdown(Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn mode_events_reach_the_ui_cache_and_the_saved_state() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let persisted = Persisted::new(
+            LibraryFile {
+                version: 1,
+                folders: Vec::new(),
+                tracks: Vec::new(),
+                favorites: Vec::new(),
+            },
+            state_file(70, false),
+        );
+        let (persist, persist_errors) = persist_thread::spawn(
+            JsonRepo::new(dir.path(), music_platform::Win32Writer::default()),
+            persisted,
+        );
+        let player = PlayerState {
+            queue: Vec::new(),
+            current: None,
+            repeat: RepeatMode::Off,
+            shuffle: false,
+            volume: 70,
+            muted: false,
+            position_ms: 0,
+        };
+        let (events, event_rx) = crossbeam_channel::bounded(8);
+        let (mut backend, _) = LiveBackend::new(
+            Library::new(),
+            player.clone(),
+            Arc::new(RwLock::new(player)),
+            Arc::new(AtomicU64::new(0)),
+            Arc::new(IdleScanner),
+            persist,
+            persist_errors,
+            event_rx,
+            "C:/tmp".to_owned(),
+        );
+
+        events
+            .send(PlaybackEvent::ModeChanged {
+                repeat: RepeatMode::One,
+                shuffle: true,
+            })
+            .expect("send mode event");
+        backend.drain_events();
+
+        // What the transport icons read.
+        assert_eq!(backend.player().repeat, RepeatMode::One);
+        assert!(backend.player().shuffle);
+        // What `state.json` and `queue()` read: before the event the app-side
+        // queue kept the old mode, so toggling without a track change was lost.
+        assert_eq!(backend.queue().repeat(), RepeatMode::One);
+        assert!(backend.queue().shuffle());
+        assert_eq!(backend.state_file().repeat, RepeatMode::One);
+        assert!(backend.state_file().shuffle);
+
         assert!(backend.persist.shutdown(Duration::from_secs(1)));
     }
 

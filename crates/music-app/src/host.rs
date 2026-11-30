@@ -143,9 +143,13 @@ impl Host {
         }
     }
 
-    fn dispatch(&mut self) {
+    /// Returns whether anything was handed to another thread, i.e. whether a
+    /// reply event is now in flight.
+    fn dispatch(&mut self) -> bool {
+        let mut sent = false;
         let commands = self.app.take_commands();
         for command in commands {
+            sent = true;
             for routed in route(command) {
                 match routed {
                     Routed::Playback(command) => {
@@ -163,6 +167,7 @@ impl Host {
             }
         }
         for request in self.app.take_requests() {
+            sent = true;
             match request {
                 UiRequest::AddFolder => {
                     let folders = pick_folders(None);
@@ -175,6 +180,7 @@ impl Host {
                 }
             }
         }
+        sent
     }
 
     /// Drag-and-drop import: every dropped directory becomes a folder, files
@@ -366,7 +372,12 @@ impl eframe::App for Host {
         self.install_window();
         self.app.ui(ui);
         self.import_dropped(ui.ctx());
-        self.dispatch();
+        if self.dispatch() {
+            // The reply (state/mode/volume event) lands after this frame. Idle
+            // repaints are 500 ms apart, which reads as "the button did nothing"
+            // for a transport toggle, so do not wait for the timer.
+            ui.ctx().request_repaint();
+        }
         self.push_ui_state();
         self.maybe_autoplay();
         self.write_e2e();

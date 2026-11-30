@@ -433,6 +433,7 @@ pub enum Command {
 pub enum PlaybackEvent {
     State(PlaybackState),
     VolumeChanged { volume: u8, muted: bool },
+    ModeChanged { repeat: RepeatMode, shuffle: bool },
     TrackChanged { id: TrackId, index: usize },
     Position { position_ms: u64, duration_ms: Option<u64> },
     TrackFailed { id: TrackId, problem: TrackProblem },

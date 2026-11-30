@@ -56,6 +56,13 @@ pub enum PlaybackEvent {
         volume: u8,
         muted: bool,
     },
+    /// Repeat/shuffle changed, with the same "payload is authoritative" rule as
+    /// [`Self::VolumeChanged`]: the UI must not have to wait for the next track
+    /// change (or a snapshot read) to repaint the two transport icons.
+    ModeChanged {
+        repeat: RepeatMode,
+        shuffle: bool,
+    },
     TrackChanged {
         id: TrackId,
         index: usize,
