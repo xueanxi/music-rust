@@ -276,6 +276,10 @@ impl LiveBackend {
 
     fn sync_player(&mut self, event: &PlaybackEvent) {
         match event {
+            PlaybackEvent::VolumeChanged { volume, muted } => {
+                self.player.volume = *volume;
+                self.player.muted = *muted;
+            }
             PlaybackEvent::QueueChanged { .. } | PlaybackEvent::TrackChanged { .. } => {
                 if let Ok(snapshot) = self.player_state.read() {
                     self.player = snapshot.clone();
@@ -416,7 +420,100 @@ pub fn repeat_of(state: &StateFile) -> RepeatMode {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
+
     use super::*;
+    use crate::persist_thread::{self, Persisted};
+    use music_core::JsonRepo;
+
+    struct IdleScanner;
+
+    impl Scanner for IdleScanner {
+        fn start(
+            &self,
+            _id: ScanId,
+            _folder: &music_core::Folder,
+            _tx: Sender<ScanMsg>,
+        ) -> ScanHandle {
+            ScanHandle {
+                cancel: Arc::new(AtomicBool::new(false)),
+            }
+        }
+    }
+
+    fn state_file(volume: u8, muted: bool) -> StateFile {
+        StateFile {
+            version: 1,
+            queue: Vec::new(),
+            current: None,
+            repeat: RepeatMode::Off,
+            shuffle: false,
+            volume,
+            muted,
+            position_ms: 0,
+            sort_key: "title".to_owned(),
+            sort_dir: "asc".to_owned(),
+            window: WindowState {
+                x: 0,
+                y: 0,
+                w: 900,
+                h: 600,
+                dpi: 96,
+            },
+            maximized: false,
+        }
+    }
+
+    #[test]
+    fn volume_events_refresh_the_cached_player_snapshot() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let persisted = Persisted::new(
+            LibraryFile {
+                version: 1,
+                folders: Vec::new(),
+                tracks: Vec::new(),
+                favorites: Vec::new(),
+            },
+            state_file(70, false),
+        );
+        let (persist, persist_errors) = persist_thread::spawn(
+            JsonRepo::new(dir.path(), music_platform::Win32Writer::default()),
+            persisted,
+        );
+        let player = PlayerState {
+            queue: Vec::new(),
+            current: None,
+            repeat: RepeatMode::Off,
+            shuffle: false,
+            volume: 70,
+            muted: false,
+            position_ms: 0,
+        };
+        let (events, event_rx) = crossbeam_channel::bounded(8);
+        let (mut backend, _) = LiveBackend::new(
+            Library::new(),
+            player.clone(),
+            Arc::new(RwLock::new(player)),
+            Arc::new(AtomicU64::new(0)),
+            Arc::new(IdleScanner),
+            persist,
+            persist_errors,
+            event_rx,
+            "C:/tmp".to_owned(),
+        );
+
+        events
+            .send(PlaybackEvent::VolumeChanged {
+                volume: 84,
+                muted: true,
+            })
+            .expect("send volume event");
+        backend.drain_events();
+
+        assert_eq!(backend.player().volume, 84);
+        assert!(backend.player().muted);
+        assert!(backend.persist.shutdown(Duration::from_secs(1)));
+    }
 
     #[test]
     fn player_from_state_zeroes_the_position() {

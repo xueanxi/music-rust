@@ -43,7 +43,7 @@ tools/verify.ps1 -Mem       # 内存基线（离屏）
 tools/perf.ps1              # 五项性能预算（冷启动/扫描/出声/seek/保存）
 ```
 
-当前数字：全局行覆盖率 91.32%，`music-core` 白名单 7 个文件 100%；release 稳态
+当前数字：全局行覆盖率 91.37%，`music-core` 白名单 7 个文件 100%；release 稳态
 48.14 MB / 峰值 51.02 MB（900×600，5000 首）；冷启动 359 ms、5000 文件扫描 749 ms、
 点击出声 100 ms、seek 32 ms、保存 24 ms。基线见 [docs/memory-log.md](docs/memory-log.md)
 与 [docs/perf-log.md](docs/perf-log.md)。

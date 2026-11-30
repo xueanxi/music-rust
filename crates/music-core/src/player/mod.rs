@@ -150,12 +150,23 @@ impl PlayerCore {
             Command::Prev => self.prev(transport, &mut events),
             Command::Seek(to) => self.seek(to, transport, &mut events),
             Command::SetVolume(volume) => {
-                self.volume = volume.min(crate::volume::MAX_VOLUME);
-                transport.set_gain(effective_gain(self.volume, self.muted));
+                let volume = volume.min(crate::volume::MAX_VOLUME);
+                if volume != self.volume {
+                    self.volume = volume;
+                    transport.set_gain(effective_gain(self.volume, self.muted));
+                    events.push(PlaybackEvent::VolumeChanged {
+                        volume: self.volume,
+                        muted: self.muted,
+                    });
+                }
             }
             Command::ToggleMute => {
                 self.muted = !self.muted;
                 transport.set_gain(effective_gain(self.volume, self.muted));
+                events.push(PlaybackEvent::VolumeChanged {
+                    volume: self.volume,
+                    muted: self.muted,
+                });
             }
             Command::SetRepeat(repeat) => self.queue.set_repeat(repeat),
             Command::SetShuffle(shuffle) => self.queue.set_shuffle(shuffle),

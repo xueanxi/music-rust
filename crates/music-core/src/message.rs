@@ -37,6 +37,12 @@ pub enum Command {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlaybackEvent {
     State(PlaybackState),
+    /// Volume/mute changed; the payload is authoritative so the UI does not
+    /// have to race the playback thread's snapshot publish.
+    VolumeChanged {
+        volume: u8,
+        muted: bool,
+    },
     TrackChanged {
         id: TrackId,
         index: usize,

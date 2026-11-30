@@ -333,3 +333,53 @@ fn first_frame_does_not_nudge_the_volume_slider() {
         "no volume command without user input, got {commands:?}"
     );
 }
+
+fn pointer_button(pos: egui::Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::default(),
+    }
+}
+
+#[test]
+fn dragging_the_volume_slider_emits_the_new_value() {
+    let mut harness = harness();
+    harness.run();
+    let _ = harness.state_mut().take_commands();
+
+    let rect = harness
+        .get_all_by_label("音量")
+        .next()
+        .expect("volume slider")
+        .rect();
+    let start = rect.center();
+    let end = egui::pos2(rect.right() - 2.0, rect.center().y);
+    harness
+        .input_mut()
+        .events
+        .extend([Event::PointerMoved(start), pointer_button(start, true)]);
+    harness.step();
+    harness
+        .input_mut()
+        .events
+        .extend([Event::PointerMoved(end), pointer_button(end, true)]);
+    harness.step();
+    harness.input_mut().events.push(pointer_button(end, false));
+    harness.step();
+
+    let volumes: Vec<u8> = harness
+        .state_mut()
+        .take_commands()
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::SetVolume(volume) => Some(volume),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        volumes.iter().any(|volume| *volume > 80),
+        "dragging right should raise the volume, got {volumes:?}"
+    );
+}

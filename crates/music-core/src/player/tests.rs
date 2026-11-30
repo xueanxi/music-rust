@@ -228,23 +228,55 @@ fn seek_updates_position_and_is_ignored_without_a_current_track() {
 #[test]
 fn volume_and_mute_update_the_transport_gain() {
     let mut rig = Rig::new(&["a"]);
-    rig.apply(Command::SetVolume(150));
+    let clamped = rig.apply(Command::SetVolume(150));
     assert_eq!(rig.player.volume(), 100);
     assert_eq!(rig.transport.gains.last().copied(), Some(1.0));
+    assert_eq!(
+        clamped,
+        vec![PlaybackEvent::VolumeChanged {
+            volume: 100,
+            muted: false
+        }]
+    );
 
-    rig.apply(Command::SetVolume(50));
+    let lowered = rig.apply(Command::SetVolume(50));
     assert_eq!(
         rig.transport.gains.last().copied(),
         Some(crate::volume::volume_to_gain(50))
     );
+    assert_eq!(
+        lowered,
+        vec![PlaybackEvent::VolumeChanged {
+            volume: 50,
+            muted: false
+        }]
+    );
 
-    rig.apply(Command::ToggleMute);
+    let muted = rig.apply(Command::ToggleMute);
     assert!(rig.player.muted());
     assert_eq!(rig.transport.gains.last().copied(), Some(0.0));
     assert_eq!(rig.player.volume(), 50, "mute keeps the volume value");
+    assert_eq!(
+        muted,
+        vec![PlaybackEvent::VolumeChanged {
+            volume: 50,
+            muted: true
+        }]
+    );
 
-    rig.apply(Command::SetVolume(80));
+    let still_muted = rig.apply(Command::SetVolume(80));
     assert_eq!(rig.transport.gains.last().copied(), Some(0.0));
+    assert_eq!(
+        still_muted,
+        vec![PlaybackEvent::VolumeChanged {
+            volume: 80,
+            muted: true
+        }]
+    );
+    assert!(
+        rig.apply(Command::SetVolume(80)).is_empty(),
+        "an unchanged volume must not spam events"
+    );
 }
 
 #[test]

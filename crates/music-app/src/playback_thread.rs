@@ -147,8 +147,9 @@ fn run(
             let shutdown = matches!(command, Command::Shutdown);
             let emitted = core.apply(command, transport.as_mut());
             forward(emitted, &events, &mut deferred);
-            // Volume/repeat/shuffle changes emit no event, so snapshot after
-            // every command; `publish_state` only locks when something changed.
+            // Some commands (repeat/shuffle) only change the shared snapshot,
+            // so publish after every command; it locks only when something
+            // changed. Volume/mute also have an explicit event for the UI.
             publish_state(&core, &state, &mut last_state);
             if shutdown {
                 stop = true;
