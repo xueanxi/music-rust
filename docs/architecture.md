@@ -88,7 +88,7 @@ targets = ["x86_64-pc-windows-msvc"]
 
 - `eframe::App` **没有 `update`**，唯一必填方法是 `fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame)`；另有可选的 `fn logic(&mut self, ctx: &Context, frame: &mut Frame)` 与 `fn on_exit(&mut self, gl: Option<&glow::Context>)`。
 - `SidePanel` / `TopBottomPanel` **已不存在**：用 `egui::Panel::left(id).exact_size(160.0).frame(f).show(ui, |ui| …)`、`Panel::top(..)`、`Panel::bottom(..)`；`CentralPanel` 用 `no_frame()` / `default_margins()`。
-- `FontData::from_blob(Arc<dyn AsRef<[u8]> + Send + Sync>, index)` 可零拷贝持有 `memmap2::Mmap`；`from_owned` 会复制 19 MB。
+- `FontData::from_blob(Arc<dyn AsRef<[u8]> + Send + Sync>, index)` 可零拷贝持有 `memmap2::Mmap`；`from_owned` 会复制 19 MB。`music-platform` 不依赖 egui，返回 `SystemFont { blob: Arc<Mmap>, index: u32 }`，由 `music-app` 调 `FontData::from_blob` 转换。
 - `TableBuilder` 在 0.37 仍虚拟化（`body.rows(40.0, 5000, …)` 只布局可见行，实测 0.31 ms/帧）；但 `TableRow::response()` 只是各单元格响应的并集，单元格必须 `Sense::click()` 才能触发整行点击。
 - `dropped_files` 已改为 `Vec<Arc<dyn DroppedFile>>`，字段变方法：`f.path() -> &Path`、`f.bytes()`；`hovered_files` 每帧都触发，需要去重。
 - egui 0.37 的字体图集是 16384×32 的条带（约 200 个汉字字形 ≈ 2 MB），不是 2048²。
@@ -560,12 +560,19 @@ UI ──SaveRequest──► 持久化线程(防抖, Library/State 两个文件
 
 ```
 save(path, bytes):
-  1. 写 path.tmp：BufWriter → File::sync_all() → drop
-  2. 若 path 存在：ReplaceFileW(path, path.bak, null, REPLACEFILE_IGNORE_MERGE_ERRORS, null, null)
-  3. MoveFileExW(path.tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
-     失败且 GetLastError ∈ {ERROR_ACCESS_DENIED(5), ERROR_SHARING_VIOLATION(32)}
-       → 20/40/80 ms 退避重试 3 次，仍失败则删除 tmp 并返回 RepoError::Write
-  4. 成功返回
+  1. 写 path.tmp：BufWriter → flush → File::sync_all() → drop
+  2. 若 path 存在：
+       ReplaceFileW(lpReplacedFileName = path,
+                    lpReplacementFileName = path.tmp,
+                    lpBackupFileName = path.bak,
+                    REPLACEFILE_IGNORE_MERGE_ERRORS, null, null)
+       （语义：tmp 成为新的 path，旧的 path 被移到 .bak；注意参数顺序，写成
+         ReplaceFileW(path, bak) 是错的——那会把 bak 当成新文件）
+  3. 若 path 不存在：
+       MoveFileExW(path.tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+  4. 错误 5/32（拒绝访问/共享冲突）→ 20/40/80 ms 退避重试 3 次；
+     仍失败 → 删除 tmp 并返回 RepoError::Write
+  5. 成功返回
 ```
 
 （`ReplaceFileW`/`MoveFileExW` 在 `music-platform` 的 `fs_atomic` 中，core 通过 `AtomicWriter` trait 注入，便于 100% 覆盖失败分支。）
@@ -604,7 +611,14 @@ pub trait DropPort { fn drain(&mut self) -> Vec<PathBuf>; }
 pub struct EguiDrop<'a>(pub &'a egui::Context);
 impl DropPort for EguiDrop<'_> {
     fn drain(&mut self) -> Vec<PathBuf> {
-        self.0.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect())
+        // egui 0.37: Vec<Arc<dyn DroppedFile>>，路径是方法而非字段
+        self.0.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect()
+        })
     }
 }
 ```

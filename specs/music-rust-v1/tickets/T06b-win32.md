@@ -10,7 +10,7 @@ blocks: T07, T08
 ## 范围（`crates/music-platform/src/`）
 
 - `fs_atomic.rs`：`Win32Writer` 实现 `AtomicWriter`，顺序照 `architecture.md` §9.2：tmp + `sync_all` → `ReplaceFileW(path, bak)` → `MoveFileExW(REPLACE_EXISTING|WRITE_THROUGH)`；错误 5/32 退避 20/40/80 ms 重试 3 次。
-- `font.rs`：`load_system_cjk() -> Option<FontData>`，用 `memmap2` 映射 `C:\Windows\Fonts\msyh.ttc`，返回拥有 mmap 的 `FontData`（不得 `fs::read`）。
+- `font.rs`：`load_system_cjk() -> Option<SystemFont>`（`SystemFont { blob: Arc<Mmap>, index: u32 }`，平台层不依赖 egui），`memmap2` 映射 `C:\Windows\Fonts\msyh.ttc`，不得 `fs::read`；转换 `FontData::from_blob` 在 T07 做。
 - `window.rs`：
   - `restore_rect(state, monitors, env_override) -> Rect`（P13.2 判定表）。
   - `apply_dark_titlebar(hwnd)`（`DWMWA_USE_IMMERSIVE_DARK_MODE=20`，失败回退 19）。
