@@ -41,6 +41,11 @@ pub trait Transport: Send {
     fn open(&mut self, path: &Path, spec_hint: Option<Duration>)
         -> Result<SourceSpec, DecodeError>;
     fn seek(&mut self, to: Duration) -> Result<(), DecodeError>;
+    /// Freeze the output position without dropping buffered audio. The default
+    /// keeps transports written before this seam (T06a contract update) working.
+    fn pause(&mut self) {}
+    /// Continue from the frozen position.
+    fn resume(&mut self) {}
     fn next_chunk(&mut self, max_frames: usize) -> Result<Option<AudioChunk>, DecodeError>;
     /// Hands the chunk back unchanged when the output queue is full.
     fn submit(&mut self, chunk: AudioChunk) -> Result<Option<AudioChunk>, AudioError>;
