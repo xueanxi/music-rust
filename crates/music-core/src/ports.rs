@@ -53,9 +53,6 @@ pub trait Transport: Send {
     fn set_gain(&mut self, gain: f32);
     fn position(&self) -> Duration;
     fn poll_event(&mut self) -> Option<AudioEvent>;
-    /// Default is a no-op; transports that own a sink must forward to it.
-    fn pause(&mut self) {}
-    fn resume(&mut self) {}
 }
 
 pub trait AudioSink: Send {
