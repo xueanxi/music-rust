@@ -5,6 +5,7 @@ members = [
     "crates/music-platform",
     "crates/music-app",
 ]
+exclude = ["tools/fixture-gen"]
 resolver = "2"
 
 [workspace.package]
