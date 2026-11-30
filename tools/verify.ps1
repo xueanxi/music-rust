@@ -145,7 +145,7 @@ try {
         }
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File `
             (Join-Path $PSScriptRoot 'mem-baseline.ps1') -Exe $exe -DataDir $memDir `
-            -Label 'idle 900x600, 5000 rows'
+            -Label 'idle 900x600, 5000 rows' -Append
         if ($LASTEXITCODE -ne 0) { throw 'memory baseline failed' }
     }
 

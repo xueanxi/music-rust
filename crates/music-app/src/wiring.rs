@@ -8,10 +8,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crossbeam_channel::Sender;
-use music_codec::{Id3Reader, Mp3Factory};
+use music_codec::{AudioTags, Mp3Factory, WavFactory};
 use music_core::{
-    Library, LibraryRepo, PlayerCore, PlayerState, StateFile, StateRepo, ThreadedScanner, ViewKind,
-    WindowState,
+    Library, LibraryRepo, PlayerCore, PlayerState, SourceFactory, StateFile, StateRepo,
+    ThreadedScanner, ViewKind, WindowState,
 };
 use music_platform::{create_sink, Win32Writer};
 use tracing::{info, warn};
@@ -99,6 +99,15 @@ pub fn build(config: &AppConfig) -> Built {
     core.restore(&player_state);
     core.register_library(&library);
 
+    // One list drives decoding and scanning: registering a factory here is all a new
+    // container needs (the player, scanner and UI stay format-agnostic).
+    let factories: Vec<Box<dyn SourceFactory>> =
+        vec![Box::new(Mp3Factory::new()), Box::new(WavFactory::new())];
+    let extensions: Vec<&str> = factories
+        .iter()
+        .flat_map(|factory| factory.extensions().iter().copied())
+        .collect();
+
     let audio = config.audio;
     let playback = playback_thread::spawn(core, move || {
         let sink = match create_sink(audio) {
@@ -108,14 +117,17 @@ pub fn build(config: &AppConfig) -> Built {
                 create_sink(music_platform::AudioSinkKind::Null).expect("null sink cannot fail")
             }
         };
-        Box::new(RealTransport::new(vec![Box::new(Mp3Factory::new())], sink))
+        Box::new(RealTransport::new(factories, sink))
     });
 
-    let scanner = Arc::new(ThreadedScanner::new(
-        Arc::new(music_core::FsWalker::new()),
-        Arc::new(Id3Reader::new()),
-        4,
-    ));
+    let scanner = Arc::new(
+        ThreadedScanner::new(
+            Arc::new(music_core::FsWalker::with_extensions(&extensions)),
+            Arc::new(AudioTags::new()),
+            4,
+        )
+        .with_extensions(&extensions),
+    );
 
     let (mut backend, BackendChannels { host_tx }) = LiveBackend::new(
         std::mem::take(&mut library),

@@ -9,7 +9,7 @@
 
 ```
 music-core        纯逻辑，无 OS、无 UI
-music-codec       symphonia 解码 + id3 标签
+music-codec       symphonia 解码（MP3/WAV）+ id3 / RIFF INFO 标签
 music-platform    WASAPI、Win32 窗口/单实例/字体/文件对话框
 music-app         egui 界面 + 装配 + 线程驱动（bin: music-rust）
 ```
@@ -48,7 +48,7 @@ tracing-appender = "0.2"
 unicode-normalization = "0.1"
 tempfile = "3"
 proptest = "1"
-symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "id3v2", "id3v1"] }
+symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "wav", "pcm", "id3v2", "id3v1"] }
 id3 = "1.17"
 windows = { version = "0.62", features = [
   "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem",
@@ -299,6 +299,9 @@ pub struct ScanHandle { /* cancel() */ }
 2. UI 丢弃 `id != current_scan` 的一切消息。
 3. **差集按文件夹**：只对 `Finished{ok:true}` 的文件夹计算；`ok:false` 时该文件夹内曲目的 `problem` 保持原值。
 4. 移除文件夹时立即 `cancel()` 并丢弃该 `FolderId` 的在途消息。
+5. 支持的扩展名由 `music-app` 从已注册的 `SourceFactory::extensions` 汇总，分别注入
+   `FsWalker` 与 `ThreadedScanner`；`music-core` 不认识任何具体格式，默认 MP3 仅为
+   保持 core 单测独立。
 
 ### 3.6 持久化
 
@@ -692,9 +695,17 @@ pub struct E2eSnapshot {
 
 ## 11. 新增一种格式
 
-1. `music-codec` 新增 `AudioSource` 实现 + `SourceFactory`。
-2. `music-app` 装配处注册（`Vec<Box<dyn SourceFactory>>`）。
-3. 加 PCM 一致性测试（同一段音频 → 相同 f32 前缀哈希）。
-4. `music-core`、`ui/`、队列、收藏、持久化零改动。
+v1 内置 MP3（`mp3.rs`）与 WAV（`wav.rs`）。两者共用
+`music-codec/src/symphonia_source.rs`：probe → 解码包 → 交错 f32 → 精确 seek 只写一遍，
+格式模块只负责扩展名门禁、probe hint 和容器特有的元数据。
 
-集成测试用 `FakeSource`（正弦波）证明：未注册扩展名 → `UnsupportedFormat`；注册后 → 可播放、可 seek。
+1. `music-codec` 新增 `SourceFactory`；symphonia 支持的容器直接
+   `SymphoniaSource::open(path, "<ext>", false)`，不支持的自己实现 `AudioSource`。
+2. 元数据：实现 `MetadataReader`，并在 `AudioTags` 里加一个分派分支；无标签返回
+   `NoTag`，有时长就返回 `TrackMeta.duration`。
+3. `music-app/src/wiring.rs` 的 `factories` 列表注册；`extensions` 自动从各工厂汇总，
+   同时下发给 `FsWalker` 与 `ThreadedScanner`，所以扫描不必再改。
+4. 测试：容器解析/时长/seek/截断 + 扫描注册 + 一条进程级 E2E（扫描→播放→时长落盘）。
+
+`music-core`、`ui/`、队列、收藏、持久化零改动。集成测试用 `FakeSource`（正弦波）证明：
+未注册扩展名 → `UnsupportedFormat`；注册后 → 可播放、可 seek。

@@ -15,6 +15,49 @@ use music_core::error::MetaError;
 use music_core::model::TrackMeta;
 use music_core::ports::MetadataReader;
 
+/// Dispatches metadata reads by container.
+///
+/// MP3 goes through [`Id3Reader`], WAV through [`WavReader`]; anything else keeps the historical
+/// MP3 behaviour so a future format can be added by extending this match only.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AudioTags {
+    id3: Id3Reader,
+    wav: crate::wav::WavReader,
+}
+
+impl AudioTags {
+    pub const fn new() -> Self {
+        Self {
+            id3: Id3Reader,
+            wav: crate::wav::WavReader,
+        }
+    }
+
+    fn is_wav(path: &Path) -> bool {
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("wav"))
+    }
+}
+
+impl MetadataReader for AudioTags {
+    fn duration(&self, path: &Path) -> Option<std::time::Duration> {
+        if Self::is_wav(path) {
+            self.wav.duration(path)
+        } else {
+            self.id3.duration(path)
+        }
+    }
+
+    fn read(&self, path: &Path) -> Result<TrackMeta, MetaError> {
+        if Self::is_wav(path) {
+            self.wav.read(path)
+        } else {
+            self.id3.read(path)
+        }
+    }
+}
+
 /// Reads ID3v2.2/2.3/2.4 tags (UTF-8 and UTF-16 with BOM) through the `id3` crate.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Id3Reader;

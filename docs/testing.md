@@ -98,7 +98,7 @@ E1 断言 `row_count == 13`，逐行比对 title/artist/problem；时长由 code
 
 ## 6. E2E（进程级）
 
-`crates/music-app/tests/e2e.rs`（4 个用例，串行执行，实测总耗时 < 8 s）：
+`crates/music-app/tests/e2e.rs`（5 个用例，串行执行，实测总耗时 < 11 s）：
 
 ```
 for each scenario:
@@ -129,6 +129,7 @@ for each scenario:
 | E4 | 重启恢复 | **部分自动**：`window_rect` 与 `MUSIC_WINDOW_POS` 一致（物理像素）；queue/volume 恢复仍为手工（MC-3） |
 | E5 | 缺失与清理 | **部分自动**：不存在的文件夹 → `scan.failed_folders == 1`、toast「文件夹无法访问」、进程仍可用；删单文件后的 `missing` 行/清理为手工（MC-4） |
 | E6 | 单实例 | **自动**：第二个进程在 10 s 内以 0 退出，第一个仍存活 |
+| E7 | WAV | **自动**：临时目录写 2 s PCM16 WAV → 扫描 1 行、`duration_text == "0:02"`、autoplay 播放且 `position_ms > 200`，关停后 `library.json` 时长在 1.9–2.1 s |
 
 `MUSIC_E2E_AUTOPLAY=<行号>` 是第二个、也是最后一个测试钩子（`MUSIC_E2E_DUMP` 或
 `MUSIC_PERF=1` 时生效），用于在无输入注入能力的前提下触发播放。

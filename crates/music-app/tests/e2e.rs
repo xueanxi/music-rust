@@ -265,6 +265,79 @@ fn autoplay_starts_the_requested_row() {
     assert!(status.success(), "exit status {status}");
 }
 
+/// A 2 s stereo PCM16 WAV tone, written without any external fixture.
+fn write_wav_tone(path: &Path, rate: u32, seconds: u32) {
+    let frames = rate * seconds;
+    let mut data = Vec::with_capacity(frames as usize * 4);
+    for frame in 0..frames {
+        let phase = (frame as f32 * 440.0 / rate as f32).fract();
+        let sample = ((phase * 2.0 - 1.0) * 0.4 * f32::from(i16::MAX)) as i16;
+        for _ in 0..2 {
+            data.extend_from_slice(&sample.to_le_bytes());
+        }
+    }
+    let mut fmt = Vec::new();
+    fmt.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    fmt.extend_from_slice(&2u16.to_le_bytes()); // stereo
+    fmt.extend_from_slice(&rate.to_le_bytes());
+    fmt.extend_from_slice(&(rate * 4).to_le_bytes());
+    fmt.extend_from_slice(&4u16.to_le_bytes());
+    fmt.extend_from_slice(&16u16.to_le_bytes());
+
+    let mut wave = b"WAVE".to_vec();
+    for (id, body) in [(b"fmt ", &fmt), (b"data", &data)] {
+        wave.extend_from_slice(id);
+        wave.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        wave.extend_from_slice(body);
+    }
+    let mut out = b"RIFF".to_vec();
+    out.extend_from_slice(&(wave.len() as u32).to_le_bytes());
+    out.extend_from_slice(&wave);
+    fs::write(path, out).expect("write wav");
+}
+
+#[test]
+fn wav_files_scan_play_and_persist_their_duration() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dir = temp.path().join("wavlib");
+    let lib = dir.join("lib");
+    fs::create_dir_all(&lib).expect("lib");
+    fs::create_dir_all(dir.join("data")).expect("data");
+    write_wav_tone(&lib.join("tone.wav"), 44_100, 2);
+    fs::write(
+        dir.join("data/library.json"),
+        library_json(&[lib.to_string_lossy().as_ref()]),
+    )
+    .expect("library");
+
+    let mut app = spawn_with(&dir, &[("MUSIC_E2E_AUTOPLAY", "1")]);
+    let snapshot = app.wait_for("wav scan + play", |snapshot| {
+        snapshot.row_count == 1
+            && snapshot.state == music_core::PlaybackState::Playing
+            && snapshot.position_ms > 200
+            && snapshot.current == Some(0)
+    });
+    assert_eq!(snapshot.queue.len(), 1);
+    assert_eq!(snapshot.rows[0].title, "tone");
+    assert_eq!(snapshot.rows[0].duration_text, "0:02");
+    let duration = snapshot.duration_ms.expect("duration");
+    assert!(
+        (1_900..=2_100).contains(&duration),
+        "wav duration was {duration} ms"
+    );
+    assert!(snapshot.window_rect[2] <= 0, "window on a visible monitor");
+
+    let status = app.close();
+    assert!(status.success(), "exit status {status}");
+    let library: music_core::LibraryFile =
+        serde_json::from_slice(&fs::read(dir.join("data/library.json")).expect("library"))
+            .expect("json");
+    assert_eq!(library.tracks.len(), 1);
+    assert!(library.tracks[0].problem.is_none());
+    let persisted = library.tracks[0].duration_ms.expect("persisted duration");
+    assert!((1_900..=2_100).contains(&persisted), "{persisted} ms");
+}
+
 #[test]
 fn second_instance_exits_and_leaves_the_first_running() {
     let (_temp, dir) = seeded("single");

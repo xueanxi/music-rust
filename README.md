@@ -1,9 +1,9 @@
 # music-rust
 
-Windows 11 x64 上的低内存 MP3 播放器。Rust + egui，单 exe 绿色版，运行内存
+Windows 11 x64 上的低内存 MP3 / WAV 播放器。Rust + egui，单 exe 绿色版，运行内存
 （专用工作集）稳态 ≤ 50 MB。
 
-**当前状态：v1 已实现并通过门禁。** 播放/暂停/切歌/进度/音量/随机与循环、可拖拽队列、
+**当前状态：v1 已实现并通过门禁（v1.1 增加 WAV）。** 播放/暂停/切歌/进度/音量/随机与循环、可拖拽队列、
 添加/移除文件夹（递归）、搜索、排序、收藏、收藏列表、拖文件夹导入、单实例与重启恢复均可用。
 
 ## 快速开始
@@ -13,7 +13,8 @@ cargo build --release -p music-app
 .\target\release\music-rust.exe
 ```
 
-- 首次启动点右上角「添加文件夹」，或把文件夹直接拖进窗口。
+- 首次启动点右上角「添加文件夹」，或把文件夹直接拖进窗口；支持 `.mp3` 与 `.wav`，
+  按文件夹递归收录（不做全盘扫描）。
 - 数据目录：优先 exe 同级的 `data\`；不可写时退回 `%LOCALAPPDATA%\music-rust\data\`。
   其中有 `library.json`、`state.json`、`music-rust.log`。
 - 日志级别用 `MUSIC_LOG`（默认 `info`，调试用 `MUSIC_LOG=debug`）。
@@ -37,14 +38,14 @@ E2E 专用钩子（`MUSIC_E2E_DUMP`、`MUSIC_E2E_AUTOPLAY`）见
 ```powershell
 tools/verify.ps1            # fmt + clippy + test
 tools/verify.ps1 -Full      # 上面 + 覆盖率门禁
-tools/verify.ps1 -E2E       # 4 条进程级 E2E
+tools/verify.ps1 -E2E       # 5 条进程级 E2E
 tools/verify.ps1 -Mem       # 内存基线（离屏）
 tools/perf.ps1              # 五项性能预算（冷启动/扫描/出声/seek/保存）
 ```
 
-当前数字：全局行覆盖率 91.5%，`music-core` 白名单 7 个文件 100%；release 稳态
-46.8 MB / 峰值 46.9 MB（900×600，5000 首）；冷启动 286 ms、5000 文件扫描 547 ms、
-点击出声 60 ms、seek 32 ms、保存 11 ms。基线见 [docs/memory-log.md](docs/memory-log.md)
+当前数字：全局行覆盖率 91.37%，`music-core` 白名单 7 个文件 100%；release 稳态
+47.62 MB / 峰值 50.5 MB（900×600，5000 首）；冷启动 313 ms、5000 文件扫描 591 ms、
+点击出声 116 ms、seek 34 ms、保存 35 ms。基线见 [docs/memory-log.md](docs/memory-log.md)
 与 [docs/perf-log.md](docs/perf-log.md)。
 
 ## 文档
@@ -60,7 +61,7 @@ tools/perf.ps1              # 五项性能预算（冷启动/扫描/出声/seek/
 
 ## 范围（v1）
 
-有：播放/暂停/上下曲/进度/音量/随机与循环、可拖拽的播放队列、添加/移除文件夹（递归）、
+有：MP3/WAV 播放、播放/暂停/上下曲/进度/音量/随机与循环、可拖拽的播放队列、添加/移除文件夹（递归）、
 搜索、排序、收藏与收藏列表、空格播放暂停、拖文件夹进窗口导入、单实例、重启恢复队列。
 
 没有：封面图、歌词、EQ、音量归一化、托盘、全局热键、右键菜单、m3u、拼音搜索、多语言、
@@ -70,5 +71,5 @@ tools/perf.ps1              # 五项性能预算（冷启动/扫描/出声/seek/
 
 - 仅 Windows 11 / x64；不写注册表、不装服务
 - 内存：Release 下专用工作集稳态 ≤ 50 MB，峰值 ≤ 80 MB（测法与门禁见 testing.md）
-- 格式：v1 只支持 MP3，解码器经 `AudioSource` trait 可插拔
+- 格式：v1 支持 MP3 与 WAV；解码器经 `AudioSource` / `SourceFactory` 可插拔，新增格式只需注册工厂与元数据读取器
 - 测试：全局覆盖率 ≥ 90%，`music-core` 白名单 100%，4 条进程级 E2E；自动化窗口必须离屏

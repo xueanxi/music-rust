@@ -33,6 +33,7 @@ pub struct ThreadedScanner {
     walker: Arc<dyn DirWalker>,
     reader: Arc<dyn MetadataReader>,
     workers: usize,
+    extensions: Vec<String>,
 }
 
 impl ThreadedScanner {
@@ -45,7 +46,33 @@ impl ThreadedScanner {
             walker,
             reader,
             workers: workers.max(1),
+            extensions: vec!["mp3".to_owned()],
         }
+    }
+
+    /// Container extensions this scanner should index, without the dot.
+    ///
+    /// The codec owns the real list (`SourceFactory::extensions`); `music-app` feeds it in so
+    /// adding a format never touches `music-core`. Defaults to MP3 for the core test suite.
+    pub fn with_extensions(mut self, extensions: &[&str]) -> Self {
+        let normalized: Vec<String> = extensions
+            .iter()
+            .map(|extension| {
+                extension
+                    .trim()
+                    .trim_start_matches('.')
+                    .to_ascii_lowercase()
+            })
+            .filter(|extension| !extension.is_empty())
+            .collect();
+        if !normalized.is_empty() {
+            self.extensions = normalized;
+        }
+        self
+    }
+
+    pub fn extensions(&self) -> &[String] {
+        &self.extensions
     }
 
     pub fn workers(&self) -> usize {
@@ -75,12 +102,17 @@ impl Scanner for ThreadedScanner {
         let walker = Arc::clone(&self.walker);
         let reader = Arc::clone(&self.reader);
         let workers = self.workers;
+        let extensions = self.extensions.clone();
         let root = PathBuf::from(&folder.path);
         let folder_id = folder.id.clone();
         let flag = Arc::clone(&cancel);
         std::thread::Builder::new()
             .name(format!("scan-{}", id.0))
-            .spawn(move || run_scan(walker, reader, workers, root, id, folder_id, tx, flag))
+            .spawn(move || {
+                run_scan(
+                    walker, reader, workers, extensions, root, id, folder_id, tx, flag,
+                )
+            })
             .expect("spawn scan thread");
         ScanHandle { cancel }
     }
@@ -91,6 +123,7 @@ fn run_scan(
     walker: Arc<dyn DirWalker>,
     reader: Arc<dyn MetadataReader>,
     workers: usize,
+    extensions: Vec<String>,
     root: PathBuf,
     id: ScanId,
     folder: FolderId,
@@ -117,7 +150,7 @@ fn run_scan(
             }
             match item {
                 Ok(path) => {
-                    if !is_supported(&path) {
+                    if !is_supported(&path, &extensions) {
                         continue;
                     }
                     if paths_tx.send(path).is_err() {
@@ -259,10 +292,14 @@ fn display_path(path: &Path) -> String {
     text.into_owned()
 }
 
-fn is_supported(path: &Path) -> bool {
+fn is_supported(path: &Path, extensions: &[String]) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("mp3"))
+        .is_some_and(|extension| {
+            extensions
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(extension))
+        })
 }
 
 fn walk_error_to_meta(error: WalkError) -> MetaError {

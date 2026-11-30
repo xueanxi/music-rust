@@ -240,7 +240,12 @@ Write-Host ('frame_p95_ms (informational): {0} ms - off-screen windows are throt
 Write-Host '  scroll FPS is checked on the secondary display with MC-7 instead.'
 Write-Host ''
 if ($Append) {
-    $line = "| $(Get-Date -Format 'yyyy-MM-dd HH:mm') | " + (($results.Keys | ForEach-Object { $results[$_] }) -join ' | ') + ' |'
+    # Keep the log's five columns; frame p95 stays informational (MC-7 covers FPS).
+    $cells = foreach ($name in 'cold_start_ms', 'scan_ms', 'click_to_sound_ms', 'seek_ms', 'save_ms') {
+        $value = $results[$name]
+        if ($null -eq $value) { '' } else { [math]::Round($value, 1) }
+    }
+    $line = "| $(Get-Date -Format 'yyyy-MM-dd HH:mm') | " + ($cells -join ' | ') + ' | release，离屏，5000 行 / 5000 文件 |'
     Add-Content -LiteralPath (Join-Path $root 'docs/perf-log.md') -Value $line -Encoding UTF8
     Write-Host "appended to docs/perf-log.md"
 }

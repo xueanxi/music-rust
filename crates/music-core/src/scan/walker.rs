@@ -22,12 +22,42 @@ const TOO_LONG_WINDOWS: i32 = 206;
 const TOO_LONG_UNIX: i32 = 36;
 
 /// Filesystem walker used by the app (tests inject a fake instead).
-#[derive(Clone, Copy, Debug, Default)]
-pub struct FsWalker;
+#[derive(Clone, Debug, Default)]
+pub struct FsWalker {
+    extensions: Vec<String>,
+}
 
 impl FsWalker {
+    /// MP3-only walker; the app replaces this list with the codec's factories.
     pub fn new() -> Self {
-        Self
+        Self {
+            extensions: vec!["mp3".to_owned()],
+        }
+    }
+
+    /// Index the given container extensions (without the dot).
+    pub fn with_extensions(extensions: &[&str]) -> Self {
+        let mut walker = Self {
+            extensions: Vec::new(),
+        };
+        walker.extensions = extensions
+            .iter()
+            .map(|extension| {
+                extension
+                    .trim()
+                    .trim_start_matches('.')
+                    .to_ascii_lowercase()
+            })
+            .filter(|extension| !extension.is_empty())
+            .collect();
+        if walker.extensions.is_empty() {
+            walker.extensions.push("mp3".to_owned());
+        }
+        walker
+    }
+
+    pub fn extensions(&self) -> &[String] {
+        &self.extensions
     }
 }
 
@@ -38,13 +68,15 @@ impl DirWalker for FsWalker {
     ) -> Box<dyn Iterator<Item = Result<PathBuf, WalkError>> + Send + '_> {
         let base = long_root(root);
         let root = root.to_path_buf();
+        let extensions = self.extensions.clone();
         Box::new(
             WalkDir::new(base)
                 .follow_links(false)
                 .into_iter()
                 .filter_map(move |entry| match entry {
-                    Ok(entry) => (entry.file_type().is_file() && is_supported(entry.path()))
-                        .then(|| Ok(entry.into_path())),
+                    Ok(entry) => (entry.file_type().is_file()
+                        && is_supported(entry.path(), &extensions))
+                    .then(|| Ok(entry.into_path())),
                     Err(error) => Some(Err(map_error(&root, error))),
                 }),
         )

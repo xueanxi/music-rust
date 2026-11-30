@@ -305,6 +305,37 @@ fn nested_tree_keeps_relative_directories_and_falls_back_to_stems() {
 }
 
 #[test]
+fn wav_entries_are_scanned_when_the_format_is_registered() {
+    let dir = tempdir().unwrap();
+    let items = vec![
+        Ok(dir.path().join("a.wav")),
+        Ok(dir.path().join("b.WAV")),
+        Ok(dir.path().join("c.mp3")),
+        Ok(dir.path().join("d.flac")),
+    ];
+    let (tx, rx) = unbounded();
+    let scanner = ThreadedScanner::new(FakeWalker::new(items), FakeReader::empty(), 2)
+        .with_extensions(&["mp3", "wav"]);
+    let _handle = scanner.start(ScanId(21), &folder(), tx);
+    let messages: Vec<ScanMsg> = rx.iter().collect();
+    let tracks = tracks(&messages);
+    assert_eq!(tracks.len(), 3);
+    assert!(tracks.iter().any(|track| track.path.ends_with("a.wav")));
+    assert!(tracks.iter().any(|track| track.path.ends_with("b.WAV")));
+    assert!(tracks.iter().any(|track| track.path.ends_with("c.mp3")));
+    assert!(only_finished(&messages));
+    assert_eq!(scanner.extensions(), ["mp3", "wav"]);
+
+    // Dots/whitespace/case are normalized; an empty list keeps the MP3 default.
+    let normalized = ThreadedScanner::new(FakeWalker::new(Vec::new()), FakeReader::empty(), 1)
+        .with_extensions(&[".WAV", " MP3 "]);
+    assert_eq!(normalized.extensions(), ["wav", "mp3"]);
+    let fallback = ThreadedScanner::new(FakeWalker::new(Vec::new()), FakeReader::empty(), 1)
+        .with_extensions(&[]);
+    assert_eq!(fallback.extensions(), ["mp3"]);
+}
+
+#[test]
 fn non_mp3_entries_are_ignored_case_insensitively() {
     let dir = tempdir().unwrap();
     let items = vec![
@@ -538,6 +569,7 @@ fn run_scan_without_workers_drops_paths_and_still_finishes() {
         FakeWalker::new(vec![Ok(dir.path().join("a.mp3"))]),
         FakeReader::empty(),
         0,
+        vec!["mp3".to_owned()],
         dir.path().to_path_buf(),
         ScanId(13),
         folder().id,
@@ -557,6 +589,7 @@ fn run_scan_with_a_closed_channel_stops_on_a_walk_error() {
         FakeWalker::new(vec![Err(WalkError::TooLong(dir.path().to_path_buf()))]),
         FakeReader::empty(),
         1,
+        vec!["mp3".to_owned()],
         dir.path().to_path_buf(),
         ScanId(14),
         folder().id,
@@ -573,6 +606,7 @@ fn run_scan_cancelled_before_the_walk_sends_nothing() {
         FakeWalker::new(vec![Ok(dir.path().join("a.mp3"))]),
         FakeReader::empty(),
         1,
+        vec!["mp3".to_owned()],
         dir.path().to_path_buf(),
         ScanId(15),
         folder().id,
@@ -706,6 +740,26 @@ fn fs_walker_recurses_and_filters_extensions() {
         .collect();
     names.sort();
     assert_eq!(names, vec!["F.MP3", "c.mp3", "d.mp3"]);
+}
+
+#[test]
+fn fs_walker_can_index_wav_when_configured() {
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("a.wav"), b"x").unwrap();
+    std::fs::write(dir.path().join("b.mp3"), b"x").unwrap();
+    std::fs::write(dir.path().join("c.txt"), b"x").unwrap();
+
+    let wav_only: Vec<String> = walk_files(&FsWalker::with_extensions(&["wav"]), dir.path())
+        .into_iter()
+        .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(wav_only, vec!["a.wav"]);
+
+    let default: Vec<String> = walk_files(&FsWalker::new(), dir.path())
+        .into_iter()
+        .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(default, vec!["b.mp3"], "default stays MP3-only");
 }
 
 #[test]
