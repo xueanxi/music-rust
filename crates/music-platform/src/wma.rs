@@ -288,11 +288,11 @@ impl AudioSource for WmaSource {
         let start = self.buffer_pos;
         let end = start + frames * usize::from(self.channels);
         let out = self.buffer[start..end].to_vec();
-        self.buffer_pos = end;
-        if self.buffer_pos == self.buffer.len() {
-            self.buffer.clear();
-            self.buffer_pos = 0;
-        }
+        // Same trap as `SymphoniaSource::next_chunk`: a cursor alone leaks, because the
+        // residue only hits zero when packet and chunk sizes happen to divide. Drop what was
+        // handed out instead of advancing past it.
+        self.buffer.drain(..end);
+        self.buffer_pos = 0;
         let status = if self.eof && self.frames_available() == 0 {
             ChunkStatus::Eof
         } else {
@@ -367,5 +367,43 @@ fn map_mf(err: windows::core::Error) -> DecodeError {
         DecodeError::UnsupportedFormat(format!("WMA：{err}"))
     } else {
         DecodeError::Corrupt(format!("WMA：{err}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use music_core::ports::AudioSource;
+
+    const CHUNK_FRAMES: usize = 2048;
+
+    /// Same regression as the MP3 source: a whole stream must not stay in the decode buffer.
+    ///
+    /// 2048 is what the player asks for; 997 is deliberately unaligned with Media Foundation's
+    /// packet size so the read cursor's residue can never land on exactly zero. That second
+    /// case is the one that catches a cursor that is never compacted — with only the aligned
+    /// size the residue happens to return to zero and the leak stays hidden.
+    #[test]
+    fn a_whole_stream_does_not_accumulate_in_the_decode_buffer() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/wma/tone.wma");
+        for chunk_frames in [CHUNK_FRAMES, 997] {
+            let mut source = WmaSource::open(&path).expect("wma fixture");
+            let channels = usize::from(source.channels);
+            // A request plus at most two packets of residue; loose because MF packets vary.
+            let ceiling = (chunk_frames + 8192) * channels;
+
+            let mut peak = 0;
+            loop {
+                let (_samples, status) = source.next_chunk(chunk_frames).expect("decode");
+                peak = peak.max(source.buffer.len());
+                if status == ChunkStatus::Eof {
+                    break;
+                }
+            }
+            assert!(
+                peak <= ceiling,
+                "chunk {chunk_frames}: decode buffer peaked at {peak} samples, ceiling is {ceiling}"
+            );
+        }
     }
 }

@@ -149,6 +149,10 @@ for each scenario:
 - 机器：写死基准机（主机名、CPU、GPU/驱动、Defender 状态），记录在 `docs/memory-log.md` 表头；换机必须重测并标注。
 - 夹具：`library.json` 的 sha256 一并记录。
 - 门禁：稳态 ≤ 50 MB，峰值 ≤ 80 MB；相对基线 +3 MB 为软告警（需在 PR 说明）。
+- **空闲基线看不到播放期开销**：解码缓冲区曾经只推进游标、不回收已交付样本，播放时按 PCM 速率增长 20.7 MB/min（4:22 的歌 +90 MB），切歌才回落。这类问题必须用「播放中」的曲线测，不能只看空闲。
+  - `MUSIC_AUDIO=null` **不能**用于播放期测量：`NullSink` 无消费者，队列满 10 块后 `PlayerCore::fill` 一直持有 `pending`、不再调 `next_chunk`，而位置仍随 `IAudioClock` 前进，曲线是平的。实测设备 sink 在近静音（gain≈0）时同样会停摆。
+  - 因此解码保留量的门禁放在 crate 内单元测试：`a_whole_track_does_not_accumulate_in_the_decode_buffer`（MP3，262 s 参考曲）、`a_whole_stream_does_not_accumulate_in_the_decode_buffer`（WMA，含 997 帧非对齐请求）。两个用例在修复前分别录得 23,171,422 与 264,600 个样本的峰值。
+  - 进程级播放期数字只能人工在**可闻**音量下采（离屏、设备 sink、专用工作集），见 `docs/memory-log.md`「播放期内存」。
 
 ## 8. 性能预算
 

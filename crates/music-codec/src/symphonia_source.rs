@@ -301,12 +301,68 @@ impl AudioSource for SymphoniaSource {
         let start = self.buffer_pos;
         let end = start + frames * channels;
         let out = self.buffer[start..end].to_vec();
-        self.buffer_pos = end;
-        if self.buffer_pos == self.buffer.len() {
-            self.buffer.clear();
-            self.buffer_pos = 0;
-        }
+        // Release the samples just handed out. Advancing a cursor and clearing only when the
+        // buffer happens to be drained exactly is not enough: the residue `len - pos` is
+        // invariant modulo `gcd(packet_samples, chunk_samples)`, and for 2048-frame requests
+        // against 1152-frame MPEG-1 Layer III packets that residue never reaches zero (it
+        // cycles 606, 862, ... 2142 samples). `clear()` therefore never ran and the buffer
+        // grew at the playback rate for the whole track: 90 MB of samples for a 4:22 song,
+        // ~21 MB/min of private working set while playing.
+        self.buffer.drain(..end);
+        self.buffer_pos = 0;
 
         Ok((out, ChunkStatus::Data))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    /// Mirrors `music_core::player::CHUNK_FRAMES`. Kept literal so this crate stays unaware
+    /// of the player; the test is about the request/consume pattern, not the exact number.
+    const CHUNK_FRAMES: usize = 2048;
+    /// One MPEG-1 Layer III packet (granule pair).
+    const MP3_PACKET_FRAMES: usize = 1152;
+
+    fn reference_track() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../raw/test2.mp3")
+    }
+
+    /// Streaming a whole track must not retain what was already handed out. Before the
+    /// `drain` fix this reached 23 M samples (90 MB) for the reference track, because the
+    /// cursor's residue never happened to equal zero and `clear()` was unreachable.
+    #[test]
+    fn a_whole_track_does_not_accumulate_in_the_decode_buffer() {
+        let path = reference_track();
+        if !path.exists() {
+            eprintln!("skipping: {} is not in this checkout", path.display());
+            return;
+        }
+        let mut source = SymphoniaSource::open(&path, "mp3", false).expect("reference track");
+        let channels = usize::from(source.channels);
+        // A request plus at most two packets of residue.
+        let ceiling = (CHUNK_FRAMES + 2 * MP3_PACKET_FRAMES) * channels;
+
+        let mut peak = 0;
+        let mut chunks = 0;
+        loop {
+            let (_samples, status) = source.next_chunk(CHUNK_FRAMES).expect("decode");
+            peak = peak.max(source.buffer.len());
+            chunks += 1;
+            if status == ChunkStatus::Eof {
+                break;
+            }
+        }
+        assert!(
+            chunks > 5_000,
+            "only {chunks} chunks decoded; the reference track is wrong"
+        );
+        assert!(
+            peak <= ceiling,
+            "decode buffer peaked at {peak} samples ({} MB), ceiling is {ceiling} samples",
+            peak * 4 / (1024 * 1024)
+        );
     }
 }
