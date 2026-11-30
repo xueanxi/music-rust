@@ -1,0 +1,11 @@
+[package]
+name = "music-platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+music-core = { workspace = true }
+windows = { workspace = true }
+memmap2 = { workspace = true }
+tracing = { workspace = true }
