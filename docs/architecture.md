@@ -227,7 +227,9 @@ pub trait AudioSink: Send {
     /// 已播时长；IAudioClock 基准，暂停时冻结，跨 seek 重新锚定。
     fn position(&self) -> Duration;
     fn poll_event(&mut self) -> Option<AudioEvent>;
-    fn stop(&mut self);
+    fn pause(&mut self);   // 可逆的端点 Stop，位置冻结，端点不重建
+    fn resume(&mut self);
+    fn stop(&mut self);    // 换曲：清队列 + 位置重锚
 }
 ```
 
