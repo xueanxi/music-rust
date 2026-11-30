@@ -58,12 +58,12 @@ function New-WorkDir([string]$name) {
     return $dir
 }
 
-function Start-App([string]$dir, [hashtable]$extra, [bool]$Dump = $true) {
+function Start-App([string]$dir, [hashtable]$extra, [bool]$WithDump = $true) {
     $dump = Join-Path $dir 'snap.json'
     $env:MUSIC_DATA_DIR = Join-Path $dir 'data'
     $env:MUSIC_AUDIO = 'null'
     $env:MUSIC_WINDOW_POS = '-3000,0'
-    if ($Dump) { $env:MUSIC_E2E_DUMP = $dump } else { Remove-Item Env:MUSIC_E2E_DUMP -ErrorAction SilentlyContinue }
+    if ($WithDump) { $env:MUSIC_E2E_DUMP = $dump } else { Remove-Item Env:MUSIC_E2E_DUMP -ErrorAction SilentlyContinue }
     $env:MUSIC_LOG = 'debug'
     $env:MUSIC_PERF = '1'
     foreach ($key in $extra.Keys) { Set-Item -Path "env:$key" -Value $extra[$key] }
