@@ -595,13 +595,20 @@ save(path, bytes):
 
 ```
 1. 解析 data_dir（T19），失败 → 只读模式
-2. 初始化日志
+2. 初始化日志、安装 panic hook（写日志，GUI 进程没有 stderr）
 3. 读 state.json → 读 MUSIC_WINDOW_POS（覆盖位置，物理像素）→ 归一化（P13.2）
 4. 单实例检查（T18）；已有实例 → 激活并退出
-5. 创建 viewport（with_position / with_inner_size，逻辑 pt = 物理 / scale）
-6. 首帧后异步加载 library.json（不阻塞首帧）
-7. 启动扫描（记住的文件夹）
+5. 同步读 library.json / state.json，建 PlayerCore、持久化线程，
+   起播放线程与扫描线程（实测 5000 首 < 300 ms，不牺牲首帧）
+6. 创建 viewport（with_position / with_inner_size，逻辑 pt = 物理 / scale）
+7. 首帧后开始扫描（记住的文件夹）并每 2 s 落一次 UI 状态
 ```
+
+**COM 亲和性**：播放线程的 `Transport`（WASAPI sink）必须在线程内构造。
+WASAPI 初始化把线程设为 MTA，而 winit 的拖放要 `OleInitialize`（STA）；
+若在 UI 线程建 sink，窗口创建时直接 panic：`OleInitialize failed:
+RPC_E_CHANGED_MODE`（T09 实测）。因此 `playback_thread::spawn` 接收的是
+`FnOnce() -> Box<dyn Transport>` 工厂，而不是已构造好的 transport。
 
 ### 10.2 窗口
 

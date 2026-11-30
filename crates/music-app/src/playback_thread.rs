@@ -74,7 +74,15 @@ impl PlaybackHandle {
 }
 
 /// Start the playback thread. `core` must already be restored (queue/volume).
-pub fn spawn(core: PlayerCore, transport: Box<dyn Transport>) -> PlaybackHandle {
+///
+/// The transport is built *on the playback thread*: opening WASAPI calls
+/// `CoInitializeEx(COINIT_MULTITHREADED)` and keeps the thread in the MTA for
+/// its lifetime. Doing that on the UI thread makes winit's OLE drag-and-drop
+/// `OleInitialize` fail with `RPC_E_CHANGED_MODE` before the window exists.
+pub fn spawn(
+    core: PlayerCore,
+    make_transport: impl FnOnce() -> Box<dyn Transport> + Send + 'static,
+) -> PlaybackHandle {
     let initial = snapshot(&core);
     let state = Arc::new(RwLock::new(initial.clone()));
     let position = Arc::new(AtomicU64::new(initial.position_ms));
@@ -87,6 +95,7 @@ pub fn spawn(core: PlayerCore, transport: Box<dyn Transport>) -> PlaybackHandle 
     let join = thread::Builder::new()
         .name("playback".to_owned())
         .spawn(move || {
+            let transport = make_transport();
             run(
                 core,
                 transport,

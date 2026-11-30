@@ -99,15 +99,17 @@ pub fn build(config: &AppConfig) -> Built {
     core.restore(&player_state);
     core.register_library(&library);
 
-    let sink = match create_sink(config.audio) {
-        Ok(sink) => sink,
-        Err(err) => {
-            warn!(%err, "audio device unavailable; falling back to the null sink");
-            create_sink(music_platform::AudioSinkKind::Null).expect("null sink cannot fail")
-        }
-    };
-    let transport = RealTransport::new(vec![Box::new(Mp3Factory::new())], sink);
-    let playback = playback_thread::spawn(core, Box::new(transport));
+    let audio = config.audio;
+    let playback = playback_thread::spawn(core, move || {
+        let sink = match create_sink(audio) {
+            Ok(sink) => sink,
+            Err(err) => {
+                warn!(%err, "audio device unavailable; falling back to the null sink");
+                create_sink(music_platform::AudioSinkKind::Null).expect("null sink cannot fail")
+            }
+        };
+        Box::new(RealTransport::new(vec![Box::new(Mp3Factory::new())], sink))
+    });
 
     let scanner = Arc::new(ThreadedScanner::new(
         Arc::new(music_core::FsWalker::new()),

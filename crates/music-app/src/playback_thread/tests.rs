@@ -129,9 +129,28 @@ fn consecutive_seeks_keep_only_the_last_but_order_is_preserved() {
 }
 
 #[test]
+fn the_transport_is_built_on_the_playback_thread() {
+    // WASAPI's MTA must not leak onto the UI thread: winit needs STA for OLE
+    // drag-and-drop and panics with RPC_E_CHANGED_MODE otherwise.
+    let caller = std::thread::current().id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let fake = SharedFake::new();
+    let handle = spawn(core_with_one_track(), move || {
+        let _ = tx.send(std::thread::current().id());
+        Box::new(fake)
+    });
+    let built_on = rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("factory must run");
+    assert_ne!(built_on, caller, "transport built on the caller thread");
+    assert!(handle.shutdown(Duration::from_secs(2)));
+}
+
+#[test]
 fn shutdown_flushes_then_stops_and_joins() {
     let fake = SharedFake::new();
-    let handle = spawn(core_with_one_track(), Box::new(fake.clone()));
+    let transport_fake = fake.clone();
+    let handle = spawn(core_with_one_track(), move || Box::new(transport_fake));
     assert!(handle.send(Command::SetQueue {
         items: vec![TrackId("song.mp3".to_owned())],
         start: 0,
@@ -159,7 +178,8 @@ fn shutdown_flushes_then_stops_and_joins() {
 #[test]
 fn shutdown_while_buffer_full_terminates_within_1s() {
     let fake = SharedFake::rejecting();
-    let handle = spawn(core_with_one_track(), Box::new(fake.clone()));
+    let transport_fake = fake.clone();
+    let handle = spawn(core_with_one_track(), move || Box::new(transport_fake));
     let items = vec![TrackId("song.mp3".to_owned())];
 
     // 80 SetQueue commands produce roughly five events each: far more than the

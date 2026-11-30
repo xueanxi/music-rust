@@ -49,3 +49,8 @@ blocks: —
 - 内存：median 48.05 MB / peak 52.95 MB（release、900×600、5000 行、NullSink、40 样本）。
 - 顺带修复两个 T08 遗留缺陷（由本 ticket 的测量发现）：`Host` 未主动请求重绘导致
   播放中 UI/快照冻结；`RealTransport` seek 后位置仍按设备时钟走（进度条停在旧位置）。
+- **启动 panic 修复（交付后实测）**：真机启动报
+  `OleInitialize failed: RPC_E_CHANGED_MODE`。根因是 WASAPI sink 在 UI 线程构造时把该线程
+  初始化为 MTA，随后 winit 拖放要 `OleInitialize`（STA）。现在 `playback_thread::spawn`
+  收工厂闭包，transport 只在播放线程内构造；新增“transport 不在调用线程构造”的回归测试，
+  并用真实 WASAPI + 离屏窗口实测启动/退出正常。
