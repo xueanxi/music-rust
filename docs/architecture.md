@@ -151,15 +151,20 @@ impl eframe::App for EframeApp {
 pub trait AppBackend: Send {
     fn library(&self) -> &Library;
     fn queue(&self) -> &Queue;
-    fn playback(&self) -> (&PlayerState, Duration);
+    fn player(&self) -> &PlayerState;
+    fn position(&self) -> Duration;
     fn scan_progress(&self) -> ScanProgress;
-    fn message(&self) -> Option<&str>;
-    fn dispatch(&mut self, cmd: Command);
-    fn poll_events(&mut self) -> Vec<PlaybackEvent>;
+    fn message(&self) -> Option<String>;
+    /// 播放线程/扫描线程推来的事件，UI 每帧排空。
+    fn drain_events(&mut self) -> Vec<PlaybackEvent>;
+    fn drain_scan(&mut self) -> Vec<ScanMsg>;
 }
 ```
 
-约束：`App::ui` 的签名里不得出现 `eframe::Frame`、`&mut dyn Any` 或任何 OS 类型；kittest 直接构造 `App` 并逐帧调用 `ui`。`EframeApp` 只做转发与 `request_repaint` 节流。
+约束：
+- `App::ui` 的签名里不得出现 `eframe::Frame`、`&mut dyn Any` 或任何 OS 类型；kittest 直接构造 `App` 并逐帧调用 `ui`。
+- **命令只有一个出口**：UI 把 `Command` push 进 `App` 内部的 `Vec`，T08 每帧 `take_commands()` 后转发；`AppBackend` 不提供 `dispatch`。
+- `EframeApp` 只做转发与 `request_repaint` 节流（播放中 60 Hz，空闲 2 Hz）。
 
 ## 3. 端口（ports.rs）
 
