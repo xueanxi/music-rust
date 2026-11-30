@@ -26,6 +26,10 @@ impl Id3Reader {
 }
 
 impl MetadataReader for Id3Reader {
+    fn duration(&self, path: &Path) -> Option<std::time::Duration> {
+        crate::duration::estimate(path)
+    }
+
     fn read(&self, path: &Path) -> Result<TrackMeta, MetaError> {
         // `id3` silently returns an empty tag when the declared tag size runs past EOF (the
         // `12-bad-id3` fixture inflates it to 2^28-1). Treat that structural impossibility as
@@ -49,9 +53,9 @@ impl MetadataReader for Id3Reader {
             title: non_empty(tag.title()),
             artist: first_artist(&tag),
             album: non_empty(tag.album()),
-            // Tag reading does not probe the stream; the scanner opens the file separately for
-            // duration and decodeability.
-            duration: None,
+            // Estimated from the first MPEG frame (Xing count or CBR length);
+            // decodeability is still only proven on first play.
+            duration: crate::duration::estimate(path),
         })
     }
 }

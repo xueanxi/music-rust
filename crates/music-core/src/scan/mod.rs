@@ -192,7 +192,13 @@ fn worker_loop(
 fn read_track(reader: &dyn MetadataReader, path: &Path) -> Option<Track> {
     match reader.read(path) {
         Ok(meta) => Some(track_from_meta(path, meta, None)),
-        Err(MetaError::NoTag) => Some(track_from_meta(path, TrackMeta::default(), None)),
+        Err(MetaError::NoTag) => {
+            let meta = TrackMeta {
+                duration: reader.duration(path),
+                ..TrackMeta::default()
+            };
+            Some(track_from_meta(path, meta, None))
+        }
         Err(MetaError::Corrupt(_)) => Some(track_from_meta(
             path,
             TrackMeta::default(),

@@ -18,7 +18,7 @@ use windows::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, WPARAM,
 };
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP, WM_CLOSE};
 
 use crate::fs_atomic::Win32Writer;
 use crate::util::win32_code;
@@ -200,6 +200,27 @@ pub fn wait_for_instance(data_dir: &Path) -> Option<InstanceInfo> {
 }
 
 /// Ask the first instance to activate itself. Never foregrounds from here.
+/// Ask a window to close (WM_CLOSE) without touching the mouse or keyboard.
+///
+/// Used by the process E2E tests so they exercise the same path as the user's
+/// Alt+F4 / title-bar X. Returns `false` for a null handle.
+pub fn request_close_raw(hwnd: usize) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+    unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok() }
+}
+
+/// [`activate`] for callers that only have the integer stored in
+/// `instance.json` (keeps `music-app` free of `windows` types).
+pub fn activate_raw(hwnd: usize) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    activate(HWND(hwnd as *mut core::ffi::c_void))
+}
+
 pub fn activate(hwnd: HWND) -> bool {
     if hwnd.0.is_null() {
         return false;

@@ -1,0 +1,16 @@
+# Files excluded from the global coverage number (docs/testing.md §2).
+# They are desktop/OEM glue: Windows-only Win32 calls, hardware audio, or the
+# process entry point, covered by the manual checks and the process E2E suite
+# rather than by unit tests. `test_support.rs` only exists under the
+# `test-support` feature, so it is test code by construction. The per-file
+# whitelist still has to be 100%.
+music-core/src/test_support.rs
+music-app/src/main.rs
+music-app/src/wiring.rs
+music-app/src/playback_thread.rs
+music-app/src/persist_thread.rs
+music-platform/src/window.rs
+music-platform/src/single_instance.rs
+music-platform/src/dialog.rs
+music-platform/src/font.rs
+music-platform/src/audio/wasapi.rs

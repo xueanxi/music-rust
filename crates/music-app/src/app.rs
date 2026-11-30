@@ -168,6 +168,10 @@ pub trait AppBackend: Send {
     fn position(&self) -> Duration;
     fn scan_progress(&self) -> ScanProgress;
     fn message(&self) -> Option<String>;
+    /// Wall time of the most recent completed scan (E2E snapshot only).
+    fn last_scan_ms(&self) -> Option<u64> {
+        None
+    }
     /// Events pushed by the playback thread; the UI drains them every frame.
     fn drain_events(&mut self) -> Vec<PlaybackEvent>;
     fn drain_scan(&mut self) -> Vec<ScanMsg>;
@@ -410,6 +414,69 @@ impl App {
     /// Playback state last reported by the backend.
     pub fn playback(&self) -> PlaybackState {
         self.state.playback
+    }
+
+    /// Ids of the rows currently visible, in view order (E2E autoplay uses the
+    /// same order the table shows).
+    pub fn visible_ids(&self) -> Vec<music_core::TrackId> {
+        collect_rows(
+            self.backend.library(),
+            self.backend.queue(),
+            &self.state,
+            &self.favorites,
+        )
+        .into_iter()
+        .map(|row| row.id.clone())
+        .collect()
+    }
+
+    /// Build the `MUSIC_E2E_DUMP` snapshot (architecture.md §10.5). `window_rect`
+    /// is physical pixels, `[left, top, right, bottom]`.
+    pub fn e2e_snapshot(
+        &self,
+        pid: u32,
+        window_rect: [i32; 4],
+        data_dir: String,
+    ) -> music_core::E2eSnapshot {
+        let library = self.backend.library();
+        let rows = collect_rows(library, self.backend.queue(), &self.state, &self.favorites);
+        let views = rows
+            .iter()
+            .take(200)
+            .map(|row| music_core::RowView {
+                title: row.title.to_owned(),
+                artist: row.artist.to_owned(),
+                duration_text: row.duration_text(),
+                missing: row.missing,
+                favorite: row.favorite,
+                selected: self.state.selected.as_ref() == Some(row.id),
+                problem: library.track(row.id).and_then(|track| track.problem),
+            })
+            .collect::<Vec<_>>();
+        let current = self.backend.queue().current_id().cloned();
+        let duration_ms = current
+            .as_ref()
+            .and_then(|id| library.track(id))
+            .and_then(|track| track.duration_ms);
+        let player = self.backend.player();
+        music_core::E2eSnapshot {
+            pid,
+            state: self.state.playback,
+            position_ms: self.backend.position().as_millis() as u64,
+            duration_ms,
+            volume: player.volume,
+            muted: player.muted,
+            view: self.state.view,
+            row_count: rows.len(),
+            rows: views,
+            scan: self.backend.scan_progress(),
+            window_rect,
+            data_dir,
+            queue: player.queue.clone(),
+            current: player.current,
+            message: self.state.toast.as_ref().map(|toast| toast.text.clone()),
+            last_scan_ms: self.backend.last_scan_ms(),
+        }
     }
 
     fn pump_backend(&mut self, now: f64) {
@@ -880,5 +947,44 @@ mod tests {
         let backend = FakeBackend::empty();
         assert!(backend.library.is_empty());
         assert!(backend.queue.is_empty());
+    }
+
+    #[test]
+    fn e2e_snapshot_reports_the_visible_rows() {
+        let app = App::new(Box::new(FakeBackend::sample()), UiState::default());
+        let snapshot = app.e2e_snapshot(42, [-3000, 0, -2100, 600], "C:/tmp".to_owned());
+        assert_eq!(snapshot.pid, 42);
+        assert_eq!(snapshot.window_rect, [-3000, 0, -2100, 600]);
+        assert_eq!(snapshot.data_dir, "C:/tmp");
+        assert_eq!(snapshot.row_count, 13);
+        assert_eq!(snapshot.rows.len(), 13);
+        assert_eq!(snapshot.view, ViewKind::All);
+        assert!(snapshot.rows.iter().any(|row| row.missing));
+        assert!(snapshot.rows.iter().any(|row| row.duration_text != "--:--"));
+        assert_eq!(snapshot.volume, 70);
+        assert_eq!(snapshot.state, PlaybackState::Idle);
+    }
+
+    #[test]
+    fn visible_ids_follow_the_search_filter() {
+        let mut app = App::new(Box::new(FakeBackend::sample()), UiState::default());
+        assert_eq!(app.visible_ids().len(), 13);
+        app.state.search = "晴".to_owned();
+        app.state.search_applied = "晴".to_owned();
+        let ids = app.visible_ids();
+        assert_eq!(ids.len(), 1);
+        assert!(app.state.selected.is_none());
+        // Selecting the single row survives a re-render pass.
+        app.state.selected = ids.first().cloned();
+        assert_eq!(app.state.selected.as_ref(), ids.first());
+    }
+
+    #[test]
+    fn file_name_comes_from_the_path() {
+        let backend = FakeBackend::sample();
+        let track = backend.library.tracks.values().next().expect("track");
+        let name = track_file_name(track);
+        assert!(name.ends_with(".mp3"), "unexpected name {name}");
+        assert!(!name.contains('\\'), "path leaked: {name}");
     }
 }

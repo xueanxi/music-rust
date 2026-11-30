@@ -1,0 +1,325 @@
+//! Process-level E2E tests (docs/testing.md §4).
+//!
+//! Each test launches the real `music-rust.exe` with an isolated data dir and
+//! `MUSIC_WINDOW_POS=-3000,0`, so no window can reach a monitor (AGENTS.md).
+//! They drive the app through files (`library.json` in, `E2eSnapshot` and
+//! `state.json` out) and close it with `WM_CLOSE` — never with synthetic input.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use music_core::{normalize_id, E2eSnapshot};
+
+const TIMEOUT: Duration = Duration::from_secs(20);
+
+struct Instance {
+    child: Child,
+    dir: PathBuf,
+    dump: PathBuf,
+}
+
+impl Instance {
+    fn data(&self) -> PathBuf {
+        self.dir.join("data")
+    }
+
+    fn snapshot(&self) -> Option<E2eSnapshot> {
+        let bytes = fs::read(&self.dump).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    fn wait_for(&mut self, what: &str, pred: impl Fn(&E2eSnapshot) -> bool) -> E2eSnapshot {
+        let start = Instant::now();
+        while start.elapsed() < TIMEOUT {
+            if let Some(snapshot) = self.snapshot() {
+                if pred(&snapshot) {
+                    return snapshot;
+                }
+            }
+            if let Ok(Some(status)) = self.child.try_wait() {
+                panic!("{what}: process exited early with {status}");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let last = self
+            .snapshot()
+            .map(|snapshot| {
+                format!(
+                    "state={:?} pos={} rows={} current={:?} queue={} scan={:?} rect={:?} msg={:?}",
+                    snapshot.state,
+                    snapshot.position_ms,
+                    snapshot.row_count,
+                    snapshot.current,
+                    snapshot.queue.len(),
+                    snapshot.scan,
+                    snapshot.window_rect,
+                    snapshot.message
+                )
+            })
+            .unwrap_or_else(|| "no snapshot".to_owned());
+        let log = fs::read_to_string(self.data().join("music-rust.log")).unwrap_or_default();
+        let tail: String = log.lines().rev().take(25).collect::<Vec<_>>().join(" | ");
+        panic!("{what}: timed out after {TIMEOUT:?}; last: {last}; log: {tail}");
+    }
+
+    fn close(mut self) -> std::process::ExitStatus {
+        let start = Instant::now();
+        let info = loop {
+            if let Some(info) = music_platform::read_instance(&self.data()) {
+                break info;
+            }
+            assert!(start.elapsed() < TIMEOUT, "instance.json never appeared");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(
+            music_platform::request_close_raw(info.hwnd),
+            "could not post WM_CLOSE"
+        );
+        let start = Instant::now();
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) => return status,
+                Ok(None) if start.elapsed() < TIMEOUT => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Ok(None) => {
+                    let _ = self.child.kill();
+                    panic!("close: process did not exit within {TIMEOUT:?}");
+                }
+                Err(err) => panic!("close: {err}"),
+            }
+        }
+    }
+}
+
+impl Drop for Instance {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repo root")
+}
+
+fn fixtures() -> PathBuf {
+    repo_root().join("tests/fixtures/lib")
+}
+
+/// Fresh temp dir with `lib/` fixtures and a pre-seeded library pointing at it.
+fn seeded(name: &str) -> (tempfile::TempDir, PathBuf) {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dir = temp.path().join(name);
+    let lib = dir.join("lib");
+    let data = dir.join("data");
+    fs::create_dir_all(&lib).expect("lib");
+    fs::create_dir_all(&data).expect("data");
+    for entry in fs::read_dir(fixtures()).expect("fixtures") {
+        let entry = entry.expect("entry");
+        fs::copy(entry.path(), lib.join(entry.file_name())).expect("copy fixture");
+    }
+    fs::write(
+        data.join("library.json"),
+        library_json(&[lib.to_string_lossy().as_ref()]),
+    )
+    .expect("library.json");
+    (temp, dir)
+}
+
+fn library_json(folders: &[&str]) -> Vec<u8> {
+    let folders: Vec<serde_json::Value> = folders
+        .iter()
+        .map(|path| {
+            serde_json::json!({
+                "id": normalize_id(Path::new(path)).0,
+                "path": path,
+                "unavailable": false,
+            })
+        })
+        .collect();
+    serde_json::to_vec(&serde_json::json!({
+        "version": 1,
+        "folders": folders,
+        "tracks": [],
+        "favorites": [],
+    }))
+    .expect("json")
+}
+
+fn spawn(dir: &Path) -> Instance {
+    spawn_with(dir, &[])
+}
+
+fn spawn_with(dir: &Path, extra: &[(&str, &str)]) -> Instance {
+    let dump = dir.join("snap.json");
+    let _ = fs::remove_file(&dump);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_music-rust"));
+    command
+        .env("MUSIC_DATA_DIR", dir.join("data"))
+        .env("MUSIC_AUDIO", "null")
+        .env("MUSIC_WINDOW_POS", "-3000,0")
+        .env("MUSIC_E2E_DUMP", &dump)
+        .env("MUSIC_LOG", "warn")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    for (key, value) in extra {
+        command.env(key, value);
+    }
+    let child = command.spawn().expect("spawn music-rust");
+    Instance {
+        child,
+        dir: dir.to_path_buf(),
+        dump,
+    }
+}
+
+fn scan_done(snapshot: &E2eSnapshot) -> bool {
+    !snapshot.scan.scanning && snapshot.last_scan_ms.is_some() && snapshot.scan.done > 0
+}
+
+#[test]
+fn scan_imports_fixtures_and_persists_durations() {
+    let (_temp, dir) = seeded("scan");
+    let mut app = spawn(&dir);
+
+    let snapshot = app.wait_for("scan", |snapshot| {
+        scan_done(snapshot) && snapshot.row_count == 13 && snapshot.window_rect[2] < 0
+    });
+    assert!(snapshot.window_rect[2] <= 0, "window on a visible monitor");
+    for row in &snapshot.rows {
+        if row.title != "12-bad-id3" && row.title != "13-garbage" {
+            assert_ne!(row.duration_text, "--:--", "no duration for {}", row.title);
+        }
+    }
+
+    // The snapshot is not enough: the library file must carry the durations.
+    let status = app.close();
+    assert!(status.success(), "exit status {status}");
+    let library: music_core::LibraryFile =
+        serde_json::from_slice(&fs::read(dir.join("data/library.json")).expect("library"))
+            .expect("json");
+    assert_eq!(library.tracks.len(), 13);
+    for track in &library.tracks {
+        let unreadable = track.problem.is_some() || track.title == "13-garbage";
+        if !unreadable {
+            assert!(
+                track.duration_ms.is_some(),
+                "no duration for {}",
+                track.title
+            );
+        }
+    }
+}
+
+#[test]
+fn autoplay_starts_the_requested_row() {
+    // A single, long track: the 0.52 s fixtures advance to the next row before
+    // the 100 ms snapshot can observe the first one.
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dir = temp.path().join("autoplay");
+    fs::create_dir_all(dir.join("data")).expect("data");
+    let long = repo_root().join("raw/test2.mp3");
+    if !long.exists() {
+        eprintln!("skipping: raw/test2.mp3 is not present");
+        return;
+    }
+    let path = long.to_string_lossy().into_owned();
+    let track = serde_json::json!({
+        "id": normalize_id(&long).0,
+        "path": path,
+        "title": "长曲",
+        "artist": "测试",
+        "album": "测试",
+        "duration_ms": 262_743,
+        "problem": null,
+        "added_seq": 1,
+    });
+    fs::write(
+        dir.join("data/library.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "version": 1,
+            "folders": [],
+            "tracks": [track],
+            "favorites": [],
+        }))
+        .expect("json"),
+    )
+    .expect("library");
+
+    let mut app = spawn_with(&dir, &[("MUSIC_E2E_AUTOPLAY", "1")]);
+    let snapshot = app.wait_for("autoplay", |snapshot| {
+        snapshot.state == music_core::PlaybackState::Playing
+            && snapshot.position_ms > 100
+            && snapshot.current == Some(0)
+    });
+    assert_eq!(snapshot.queue.len(), 1);
+    assert!(snapshot.duration_ms.unwrap_or(0) > 200_000);
+    let status = app.close();
+    assert!(status.success(), "exit status {status}");
+}
+
+#[test]
+fn second_instance_exits_and_leaves_the_first_running() {
+    let (_temp, dir) = seeded("single");
+    let mut first = spawn(&dir);
+    first.wait_for("first scan", scan_done);
+
+    let start = Instant::now();
+    let status = Command::new(env!("CARGO_BIN_EXE_music-rust"))
+        .env("MUSIC_DATA_DIR", dir.join("data"))
+        .env("MUSIC_AUDIO", "null")
+        .env("MUSIC_WINDOW_POS", "-3000,0")
+        .env("MUSIC_LOG", "warn")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("second instance");
+    assert!(status.success(), "second instance status {status}");
+    assert!(start.elapsed() < Duration::from_secs(10));
+    assert!(first.snapshot().is_some(), "first instance stopped");
+    let status = first.close();
+    assert!(status.success(), "first instance status {status}");
+}
+
+#[test]
+fn missing_folder_is_reported_but_the_app_stays_usable() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dir = temp.path().join("missing");
+    fs::create_dir_all(dir.join("data")).expect("data");
+    let missing = dir.join("gone");
+    fs::write(
+        dir.join("data/library.json"),
+        library_json(&[missing.to_string_lossy().as_ref()]),
+    )
+    .expect("library");
+
+    let mut app = spawn(&dir);
+    let snapshot = app.wait_for("missing folder", |snapshot| {
+        !snapshot.scan.scanning && snapshot.scan.failed_folders == 1 && snapshot.window_rect[2] < 0
+    });
+    assert_eq!(snapshot.row_count, 0);
+    let message = snapshot.message.unwrap_or_default();
+    assert!(message.contains("文件夹无法访问"), "message: {message}");
+    let status = app.close();
+    assert!(status.success(), "exit status {status}");
+    assert_eq!(app_count(&dir), 0);
+}
+
+/// `scan.failed_folders` reaching the snapshot is enough; this only proves the
+/// helper stays honest if a future change starts writing tracks for a missing
+/// folder.
+fn app_count(dir: &Path) -> usize {
+    fs::read(dir.join("data/library.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<music_core::LibraryFile>(&bytes).ok())
+        .map(|library| library.tracks.len())
+        .unwrap_or(0)
+}

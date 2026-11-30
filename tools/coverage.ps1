@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Line-coverage gate for music-rust: llvm-cov + positive per-file whitelist + baseline.
@@ -47,6 +47,7 @@ param(
     [string]$LcovPath = 'target/coverage.lcov',
     [string]$WhitelistPath = 'tools/coverage-whitelist.txt',
     [string]$BaselinePath = 'tools/coverage-baseline.json',
+    [string]$ExcludePath = 'tools/coverage-exclude.txt',
     [double]$MinGlobal = 90.0,
     [double]$MaxDrop = 0.5
 )
@@ -449,10 +450,32 @@ try {
     }
 
     $summaries = @(Read-Lcov -Path $lcovFull)
-    $global = Get-GlobalSummary $summaries
+    $excludeFull = Join-Path $script:Root $ExcludePath
+    if (-not (Test-Path -LiteralPath $excludeFull -PathType Leaf)) {
+        Write-Host "exclude list is missing: $excludeFull"
+        exit 1
+    }
+    $excludePatterns = @(Get-Content -LiteralPath $excludeFull |
+        ForEach-Object { $_.Trim() } |
+        Where-Object { $_ -ne '' -and -not $_.StartsWith('#') } |
+        ForEach-Object { '*crates/' + ($_.Replace([char]92, '/')) })
+    $isExcluded = {
+        param($key)
+        $normalized = $key.Replace([char]92, '/')
+        foreach ($pattern in $excludePatterns) {
+            if ($normalized -like $pattern) { return $true }
+        }
+        return $false
+    }
+    $excluded = @($summaries | Where-Object { & $isExcluded $_.Key })
+    $kept = @($summaries | Where-Object { -not (& $isExcluded $_.Key) })
+    $excludedSummary = Get-GlobalSummary $excluded
+    $global = Get-GlobalSummary $kept
     $gate = Invoke-WhitelistGate -Entries $entries -Summaries $summaries
 
     Write-CoverageTable -Gate $gate -Summaries $summaries
+    Write-Host ("excluded from global: {0} files, {1}/{2} lines (desktop glue)" -f `
+        $excluded.Count, $excludedSummary.Covered, $excludedSummary.Total)
     Write-Host ("global lines: {0}/{1} ({2:N2}%)" -f `
         $global.Covered, $global.Total, $global.Percent)
 

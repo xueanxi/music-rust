@@ -19,7 +19,7 @@ music-app         egui 界面 + 装配 + 线程驱动（bin: music-rust）
 | `music-core` | `serde`(derive)、`serde_json`、`thiserror`、`walkdir`、`crossbeam-channel`、`tracing`、`unicode-normalization` | `tempfile`、`proptest` |
 | `music-codec` | `music-core`、`symphonia`、`id3`、`thiserror` | `tempfile`、`sha2` |
 | `music-platform` | `music-core`、`windows`、`memmap2`、`tracing`、`serde`、`serde_json` | `tempfile` |
-| `music-app` | 上述三个、`eframe`、`egui`、`egui_extras`、`crossbeam-channel`、`serde`、`serde_json`、`tracing` | `egui_kittest`、`tempfile` |
+| `music-app` | 上述三个、`eframe`、`egui`、`egui_extras`、`crossbeam-channel`、`serde`、`serde_json`、`tracing`、`tracing-appender`、`tracing-subscriber` | `egui_kittest`、`tempfile` |
 
 **强制手段**：`music-app/tests/dep_guard.rs` 调用 `cargo metadata`，断言 `music-core` 的依赖集合 ⊆ 白名单、workspace 内没有两份 `egui`。违反即测试失败（不依赖 cargo-deny 的额外安装）。
 
@@ -116,16 +116,14 @@ targets = ["x86_64-pc-windows-msvc"]
 
 | 模块 | 职责 | 覆盖率 |
 |---|---|---|
-| `main.rs` | 组装 `AppConfig`、启动 | 排除 |
-| `app.rs` | `App`：状态、输入、事件消费 | 覆盖（kittest） |
-| `ui/*.rs` | 侧栏、表格、播放条、popover、提示条 | 覆盖（kittest + 快照） |
-| `wiring.rs` | 把 `PlayerCore`/`Scanner`/`Repos` 接到 UI | 排除（装配） |
+| `main.rs` | `AppConfig`、文件日志、`host::run` | 排除 |
+| `app.rs` | `App`：状态、输入、事件消费、`e2e_snapshot` | 覆盖（kittest + E2E） |
+| `ui/*.rs` | 侧栏、表格、播放条、popover、提示条 | 覆盖（kittest） |
+| `backend.rs` | `LiveBackend`：库/队列镜像、扫描消息、`HostRequest` | 覆盖（E2E 进程） |
+| `host.rs` | eframe 宿主：命令分发、拖放导入、关闭协议、`MUSIC_E2E_DUMP` | 覆盖（E2E 进程） |
+| `wiring.rs` | 按 §10.1 顺序装配播放线程、扫描器、持久化与 UI | 排除（装配） |
 | `playback_thread.rs` | 驱动 `PlayerCore` 的循环（薄） | 排除（线程壳） |
 | `persist_thread.rs` | 防抖写盘（薄） | 排除（线程壳） |
-| `window.rs` | 窗口位置/DPI/深色标题栏 | 排除（FFI） |
-| `single_instance.rs` | 互斥体 + `instance.json` + 激活消息 | 排除（FFI） |
-| `drop.rs` | `DropPort`：`raw_input.dropped_files` → `Vec<PathBuf>` | 覆盖 |
-| `e2e.rs` | `MUSIC_E2E_DUMP` 快照 | 覆盖 |
 
 排除名单必须与 `testing.md` §2 的 `coverage-exclude.txt` 完全一致。
 
@@ -670,7 +668,8 @@ pub struct E2eSnapshot {
     pub row_count: usize,
     pub rows: Vec<RowView>,         // 前 200 行
     pub scan: ScanProgress,         // scanning, done, total, failed_folders
-    pub window_rect: [i32; 4],
+    pub last_scan_ms: Option<u64>,  // 最近一次扫描的墙钟耗时
+    pub window_rect: [i32; 4],      // 物理像素 [left, top, right, bottom]
     pub data_dir: String,
     pub queue: Vec<TrackId>,
     pub current: Option<usize>,
@@ -678,7 +677,7 @@ pub struct E2eSnapshot {
 }
 ```
 
-`RowView { title, artist, duration_text, missing, favorite, selected }`。快照写入用与数据文件相同的原子写。
+`RowView { title, artist, duration_text, missing, problem, favorite, selected }`。快照写入用与数据文件相同的原子写。`window_rect` 由 `GetWindowRect` 读回，E2E 断言 `right <= 0`（`AGENTS.md` 规则 1）。
 
 ## 11. 新增一种格式
 

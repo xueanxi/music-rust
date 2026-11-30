@@ -89,6 +89,12 @@ pub trait DirWalker: Send + Sync {
 
 pub trait MetadataReader: Send + Sync {
     fn read(&self, path: &Path) -> Result<TrackMeta, MetaError>;
+
+    /// Length estimate for a file whose tag could not be read (`NoTag`).
+    /// Readers that do not parse the stream keep the `None` default.
+    fn duration(&self, _path: &Path) -> Option<std::time::Duration> {
+        None
+    }
 }
 
 pub trait Clock: Send + Sync {
