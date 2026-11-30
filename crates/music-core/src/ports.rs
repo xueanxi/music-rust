@@ -53,6 +53,9 @@ pub trait Transport: Send {
     fn set_gain(&mut self, gain: f32);
     fn position(&self) -> Duration;
     fn poll_event(&mut self) -> Option<AudioEvent>;
+    /// Final stop used by the playback thread on shutdown; default no-op so
+    /// test doubles do not have to implement it.
+    fn stop(&mut self) {}
 }
 
 pub trait AudioSink: Send {
