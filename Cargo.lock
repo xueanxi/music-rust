@@ -1997,6 +1997,7 @@ dependencies = [
  "egui_extras",
  "egui_kittest",
  "insta",
+ "music-app",
  "music-codec",
  "music-core",
  "music-platform",
