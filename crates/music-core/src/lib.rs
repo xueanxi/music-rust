@@ -15,6 +15,8 @@ pub mod null_sink;
 pub mod player;
 pub mod ports;
 pub mod queue;
+pub mod repo;
+pub mod scan;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod timeline;
@@ -37,6 +39,8 @@ pub use ports::{
     MetadataReader, ScanHandle, Scanner, SourceFactory, StateRepo, Transport,
 };
 pub use queue::{EofAction, Queue};
+pub use repo::JsonRepo;
+pub use scan::{next_scan_id, FsWalker, ThreadedScanner};
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::{
     FakeAudioSource, FakeClock, FakeMetadataReader, FakeSourceFactory, FakeTransport, FakeWalker,
