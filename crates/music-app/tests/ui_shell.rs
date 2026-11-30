@@ -193,6 +193,31 @@ fn space_toggles_only_when_search_has_no_focus() {
 }
 
 #[test]
+fn repeat_and_shuffle_buttons_emit_their_commands() {
+    let mut harness = harness();
+    harness.run();
+
+    // ui.md §6 names these controls by state, so the accessible label doubles
+    // as the query handle: a missing label means the icon stopped reflecting
+    // the player.
+    click(&harness, "循环：关");
+    harness.run();
+    assert_eq!(
+        harness.state_mut().take_commands(),
+        vec![Command::SetRepeat(music_core::RepeatMode::All)],
+        "the repeat button must cycle off → all"
+    );
+
+    click(&harness, "随机：关");
+    harness.run();
+    assert_eq!(
+        harness.state_mut().take_commands(),
+        vec![Command::SetShuffle(true)],
+        "the shuffle button must toggle shuffle on"
+    );
+}
+
+#[test]
 fn sidebar_switches_views_and_clears_search() {
     let mut harness = harness();
     harness.run();
