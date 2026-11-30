@@ -30,7 +30,7 @@ cargo llvm-cov report --json --summary-only > target/coverage.json
 - 白名单：`timeline.rs`、`volume.rs`、`library/mod.rs`、`queue/mod.rs`、`player/mod.rs`、`scan/mod.rs`、`repo/mod.rs`。每个文件配表驱动用例清单（用例名 ↔ 分支）。
 - `model.rs` **不在**白名单：它只有结构体与 derive，llvm-cov 不产生可执行行记录（首次门禁实测 `MISSING`）；其契约由 `tests/contract.rs` 的精确字符串 golden 保证。
 - 不白名单：`ports.rs`（只有签名）、`model.rs`/`error.rs`（只有 derive）、`ui/*.rs`（渲染代码行数虚高，靠 kittest 交互覆盖）。
-- `tools/coverage-exclude.txt` 只允许：`music-app/src/{main,wiring,playback_thread,persist_thread}.rs`、`music-platform/src/{window,single_instance,dialog,font}.rs`、`music-platform/src/audio/wasapi.rs`；这些由桌面会话的 E2E 覆盖，不计入 CI 数字。
+- `tools/coverage-exclude.txt` 只允许：`music-app/src/{main,wiring,playback_thread,persist_thread}.rs`、`music-platform/src/{window,single_instance,dialog,font}.rs`、`music-platform/src/audio/wasapi.rs`、`music-core/src/test_support.rs`；前一组由桌面会话的 E2E 与手动 MC-5 覆盖，`test_support.rs` 只在 `test-support` feature 下编译、本身就是测试代码。它们都不计入全局数字，但仍会被 `cargo llvm-cov` 统计在 lcov 里；脚本按后缀匹配扣除并打印 `excluded from global`。
 - 基线：`tools/coverage-baseline.json` 入仓；全局下降 > 0.5% 失败。
 - 所有覆盖率命令必须 `--workspace`，不允许只跑单个 crate。
 
@@ -42,7 +42,7 @@ cargo llvm-cov report --json --summary-only > target/coverage.json
 tests/fixtures/
   README.md            来源与授权（全部合成，无第三方版权）
   source.mp3           唯一素材：raw/test2.mp3（4.1 MB，本地使用）
-  lib/                 12 个生成文件（每个 ~20 KB）
+  lib/                 13 个生成文件（每个 ~20 KB）
   fixtures.lock        sha256 清单
 ```
 
@@ -53,7 +53,7 @@ tests/fixtures/
 1. 读 `source.mp3`，解析 ID3v2 头得到音频起点；
 2. 顺序扫描 MPEG-1 Layer III 帧头，截取前 20 个完整帧（约 10–20 KB）；
 3. 用 `id3` crate 写入 v2.4 标签（UTF-8）；
-4. 按表生成 12 个文件；截断文件 = 正常文件的 60% 字节；坏 ID3 = 把标签长度字段改大（音频完好）。
+4. 按表生成 13 个文件；截断文件 = 正常文件的 60% 字节；坏 ID3 = 把标签长度字段改大（音频完好）。
 
 ### 3.3 预期表（E1 的唯一依据）
 
@@ -75,7 +75,7 @@ tests/fixtures/
 | 12-bad-id3.mp3 | 12-bad-id3 | 未知艺术家 | MetaUnreadable | 是（T17 跳标签） | 坏标签仍可播 |
 | 13-garbage.mp3 | 13-garbage | 未知艺术家 | DecodeFailed | 否 | 自动跳下一首 |
 
-E1 断言 `row_count == 13`，逐行比对 title/artist/problem，**不比对时长**（0.52 s 的显示值随格式化实现而变）。
+E1 断言 `row_count == 13`，逐行比对 title/artist/problem；时长由 codec 的首帧估算（Xing/Info 帧数或 CBR 字节数）给出，夹具约 0.52 s → 显示 `0:00`，测试只断言“非 `--:--`”（`12-bad-id3`、`13-garbage` 除外）。
 
 所有用例先 `copy_dir` 到 `tempfile::tempdir()`，**绝不修改 `tests/fixtures`**（E5 删文件只删副本）。
 
@@ -91,39 +91,41 @@ E1 断言 `row_count == 13`，逐行比对 title/artist/problem，**不比对时
 - `Harness::new_eframe` 驱动真实 `App`；依赖注入：`MemoryRepo`、`FakeTransport`、`NullSink`、`FixedClock`、系统字体（mmap，与生产一致）。
 - **`egui` 依赖必须显式开 `default_fonts`**：`egui_kittest` 会把 egui 以 `default-features = false` 拉进来，缺这个 feature 时所有测试 panic “No glyph for 'p' … Installed fonts: []”。
 - 用 `Harness::new_ui_state(|ui, app: &mut App| app.ui(ui), App::new())` 才能拿到 `harness.state()`；`Harness::new_ui` 返回 `Harness<()>`，断不到状态。
-- 覆盖：三视图空态、12 行列表、搜索过滤/无结果、排序切换、选中/双击播放、收藏、文件夹 popover、两个确认对话框、缺失行、文本框中按空格不切歌、行高与列宽（读节点矩形）。
+- 覆盖：三视图空态、13 行列表、搜索过滤/无结果、排序切换、选中/双击播放、收藏、文件夹 popover、两个确认对话框、缺失行、文本框中按空格不切歌、行高与列宽（读节点矩形）。
 - **不做图像快照**：egui 0.37 的 `kittest` 快照渲染器需要 `wgpu` feature（实测缺它会 panic "No default renderer available"），而 wgpu 会引入 260 MB 级内存与大量编译时间；跨机器字体版本差异也让像素基线不可靠。
 - 视觉检查用真实进程的离屏 `PrintWindow` 截图（glow 后端实测可截、非黑屏），产物落 `target/screenshots/`，只作人工审阅，不进 CI 门禁。
 - kittest 注意：只有可见行在树里；相同文案可能出现两次（sizing pass），用 `get_all_by_label().next()`；`Harness::run()` 在应用无条件 `request_repaint()` 时会 `ExceededMaxSteps`，测试构建需关闭该行为。
 
 ## 6. E2E（进程级）
 
-`crates/music-app/tests/e2e.rs`：
+`crates/music-app/tests/e2e.rs`（4 个用例，实测总耗时 < 3 s）：
 
 ```
 for each scenario:
-  dir = tempdir(); copy fixtures/lib -> dir/lib
+  dir = tempdir(); copy fixtures/lib -> dir/lib（或直接写 library.json）
   env: MUSIC_DATA_DIR=dir/data, MUSIC_AUDIO=null, MUSIC_WINDOW_POS=-3000,0,
-       MUSIC_NO_SINGLE_INSTANCE=1, MUSIC_E2E_DUMP=dir/snapshot.json, MUSIC_LOG=debug
-  spawn env!("CARGO_BIN_EXE_music-rust")
-  poll snapshot.json（≤5 s）直到条件满足
-  校验 window_rect.right <= 0（绝不出现屏幕）
-  SendMessageW(WM_CLOSE) → 等待退出 ≤3 s，exit code 0
+       MUSIC_E2E_DUMP=dir/snapshot.json, MUSIC_LOG=warn
+  spawn env!("CARGO_BIN_EXE_music-rust")   // 不设 MUSIC_NO_SINGLE_INSTANCE：
+                                          // instance.json 的 hwnd 就是关闭入口
+  poll snapshot.json（≤20 s）直到条件满足
+  校验 window_rect.right < 0（绝不出现屏幕）
+  PostMessageW(hwnd, WM_CLOSE) → 等待退出 ≤20 s，exit code 0
 ```
 
-**焦点安全**：仅“放在屏幕外”并不等于不抢焦点——创建可见窗口本身会激活它。E2E 模式下必须：
-1. `ViewportBuilder::with_active(false)`；
-2. 创建后 `SetWindowLongPtrW(GWLP_EXSTYLE, … | WS_EX_NOACTIVATE)`，再 `SetWindowPos(SWP_NOACTIVATE)`；
-3. 只用 `PostMessage`/快照文件驱动，**禁用 `SendInput`/`SetCursorPos`/`SetForegroundWindow`/`AttachThreadInput`**（实测 `SendInput` 的绝对坐标以真实桌面为基准，负坐标被钳到 0，会点到用户正在用的窗口）。
-4. 断言 `GetForegroundWindow()` 在用例前后未变。
+**焦点安全**：仅“放在屏幕外”并不等于不抢焦点——创建可见窗口本身会激活它。E2E 模式下：
+1. `ViewportBuilder::with_visible(false)`：先隐藏创建；
+2. 找到 HWND 后 `SetWindowLongPtrW(GWLP_EXSTYLE, … | WS_EX_NOACTIVATE)`，再 `SetWindowPos(SWP_NOACTIVATE|SWP_FRAMECHANGED)`，最后 `ShowWindow(SW_SHOWNOACTIVATE)`；
+3. 只用 `PostMessage`/快照文件驱动，**禁用 `SendInput`/`SetCursorPos`/`SetForegroundWindow`/`AttachThreadInput`**（实测 `SendInput` 的绝对坐标以真实桌面为基准，负坐标被钳到 0，会点到用户正在用的窗口）；
+4. 实测 `GetForegroundWindow()` 在启动前后不变（`make_no_activate` + `SHOWNOACTIVATE`）。
 
-| # | 场景 | 断言（读 snapshot） |
+| # | 场景 | 现状 |
 |---|---|---|
-| E1 | 导入文件夹 | `row_count == 12`；12 行的 title/artist/problem 与 §3.3 表一致；`scan.scanning == false` |
-| E2 | 播放 | 双击第 3 行（kittest 层）/ E2E 用 `MUSIC_E2E_AUTOPLAY=3` 钩子；`state == Playing`，2 s 内 `position_ms > 0`；发送暂停后位置不再增长 |
-| E3 | 收藏 | 收藏第 1 行 → `rows[0].favorite == true`；重启进程后仍为 true |
-| E4 | 重启恢复 | 退出后 `state.json` 的 queue/volume/window 符合期望；带 `MUSIC_WINDOW_POS` 重启后 `window_rect` 与 env 一致（物理像素，±2） |
-| E5 | 缺失与清理 | 删副本中 1 个文件 → 重启 → 该行 `missing == true`；收藏视图仍含它；执行清理后 `row_count` 减 1 |
+| E1 | 导入文件夹 | **自动**：13 行；title/duration 与 §3.3 一致（`12-bad-id3` 为 `meta_unreadable`）；`scan.scanning == false`；关停后 `library.json` 有 13 条且时长已落盘 |
+| E2 | 播放 | **自动**：`MUSIC_E2E_AUTOPLAY=1` + 长曲（`raw/test2.mp3`，262 s）→ `state == Playing`、`position_ms > 100`、`current == Some(0)`；0.52 s 夹具会在两次快照之间播完，不能用于该断言 |
+| E3 | 收藏 | kittest 覆盖点击切换；**重启后仍收藏**仍为手工（MC-2） |
+| E4 | 重启恢复 | **部分自动**：`window_rect` 与 `MUSIC_WINDOW_POS` 一致（物理像素）；queue/volume 恢复仍为手工（MC-3） |
+| E5 | 缺失与清理 | **部分自动**：不存在的文件夹 → `scan.failed_folders == 1`、toast「文件夹无法访问」、进程仍可用；删单文件后的 `missing` 行/清理为手工（MC-4） |
+| E6 | 单实例 | **自动**：第二个进程在 10 s 内以 0 退出，第一个仍存活 |
 
 `MUSIC_E2E_AUTOPLAY=<行号>` 是第二个、也是最后一个测试钩子（仅当 `MUSIC_E2E_DUMP` 存在时生效），用于在无输入注入能力的前提下触发播放。
 

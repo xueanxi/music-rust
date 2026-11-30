@@ -41,3 +41,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/mem-baseline.ps1
 脚本启动离屏基准进程，按 §7 协议采样（首帧后 8 s、每 250 ms × 40 次取中位数；
 全程 100 ms 轮询取峰值，含强制保存 + 全量滚动 + 一次重扫），然后把一行追加到「记录」，
 并刷新「基准机」表头与 `library.json` 的 sha256。手工只允许补「备注」列，不要改数字。
+| 2026-11-30 12:14 | idle 900x600, 5000 rows, release | 46.77 | 46.92 | 20 |

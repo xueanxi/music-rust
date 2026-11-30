@@ -120,7 +120,17 @@ pub fn show(
             info.current_text_value = Some(volume.to_string());
             info
         });
-        if slider.changed() {
+        // egui writes the value back from the thumb's pixel position, so the
+        // first frame can "change" 70 to 72 without any user input. Only a
+        // real interaction (drag or keyboard while focused) may emit.
+        let keyboard = slider.has_focus()
+            && ui.input(|input| {
+                input.key_pressed(egui::Key::ArrowLeft)
+                    || input.key_pressed(egui::Key::ArrowRight)
+                    || input.key_pressed(egui::Key::ArrowUp)
+                    || input.key_pressed(egui::Key::ArrowDown)
+            });
+        if slider.changed() && (slider.dragged() || keyboard) {
             output.volume = Some(volume);
         }
     });

@@ -240,7 +240,12 @@ fn chinese_utf8_tags_are_read() {
     assert_eq!(meta.title.as_deref(), Some("晴天"));
     assert_eq!(meta.artist.as_deref(), Some("周杰伦"));
     assert_eq!(meta.album.as_deref(), Some("叶惠美"));
-    assert_eq!(meta.duration, None);
+    // The scanner now estimates length from the first frame (~0.52 s fixture).
+    let duration = meta.duration.expect("estimated duration");
+    assert!(
+        (duration.as_secs_f64() - 0.522).abs() < 0.1,
+        "unexpected duration {duration:?}"
+    );
 }
 
 #[test]

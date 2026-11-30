@@ -25,6 +25,7 @@ walkdir = "2.5"
 crossbeam-channel = "0.5"
 tracing = "0.1"
 tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 unicode-normalization = "0.1"
 tempfile = "3"
 proptest = "1"
@@ -62,7 +63,6 @@ eframe = { version = "0.37", default-features = false, features = [
 egui = "0.37"
 egui_extras = "0.37"
 egui_kittest = { version = "0.37", features = ["snapshot", "eframe"] }
-insta = "1"
 
 [profile.release]
 opt-level = 3

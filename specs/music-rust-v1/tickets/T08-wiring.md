@@ -45,3 +45,13 @@ blocks: T09
 
 - 不在 UI 线程做文件 IO（除关停时的最后一次同步保存）。
 - 不新增规格外的环境变量。
+
+## 实现记录（T08b）
+
+- `config.rs`、`playback_thread.rs`、`persist_thread.rs`、`scan_bridge.rs` 由 T08a 交付；本轮补齐宿主。
+- 实际文件与票面略有合并：`backend.rs`（`LiveBackend` + `HostRequest`）、`host.rs`（eframe 宿主、拖放、关停、E2E 快照）、`wiring.rs`（装配）。`e2e.rs` / `drop.rs` 没有单独成文件，逻辑分别在 `host::write_e2e` / `host::dropped_folders`，理由是无法在 `App::ui` 里拿到 HWND 与 `DroppedFileHandle`。
+- 启动顺序：配置 → 文件日志 → 数据目录 → 载入 library/state（P20 过滤队列）→ persist 线程 → `PlayerCore`+`RealTransport` → playback 线程 → scanner → `LiveBackend`（启动全部文件夹扫描）→ `App` → eframe。
+- 窗口：`restore_rect` 物理像素 → `with_position/with_inner_size`（按 DPI 折算点）→ 窗口出现后 `SetWindowPos` 复写精确物理矩形 → `GetWindowRect` 自检。E2E 先隐藏创建，`WS_EX_NOACTIVATE` + `SW_SHOWNOACTIVATE` 后再显示，实测前台窗口不变。
+- 关停：`WM_CLOSE` → `ViewportCommand::Close` 前同步 `HostRequest::Shutdown`（取消扫描、写两份 JSON、flush）→ playback join ≤1 s → `clear_instance`。
+- 代码补丁（实现中发现）：`Id3Reader` 增加首帧时长估算（`music-codec/src/duration.rs`），否则整库显示 `--:--`；`MetadataReader` 增加默认 `duration()` 供无标签文件使用；音量滑条首帧像素量化会把 70 改成 72，改为仅拖动/键盘才发 `SetVolume`。
+- 证据：`cargo test --workspace --all-targets` 全绿（含 4 个进程 E2E）；内存 900×600 / 5000 行 release 实测 median 46.77 MB / peak 46.92 MB；覆盖率全局 92.20%（排除 10 个桌面胶水文件），白名单 7/7 100%。

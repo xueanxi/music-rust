@@ -9,16 +9,20 @@
 #![deny(unsafe_code)]
 
 pub mod app;
+pub mod backend;
 pub mod config;
+pub mod host;
 pub mod persist_thread;
 pub mod playback_thread;
 pub mod scan_bridge;
 pub mod transport_real;
 pub mod ui;
+pub mod wiring;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use app::FakeBackend;
 pub use app::{App, AppBackend, EframeApp, SortDir, SortKey, UiRequest, UiState};
+pub use backend::{BackendChannels, HostRequest, LiveBackend};
 pub use config::AppConfig;
 pub use persist_thread::PersistHandle;
 pub use playback_thread::PlaybackHandle;

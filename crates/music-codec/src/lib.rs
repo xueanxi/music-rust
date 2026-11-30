@@ -6,6 +6,7 @@
 //! keeps sample-format conversion in one place.
 #![deny(unsafe_code)]
 
+pub mod duration;
 pub mod mp3;
 pub mod pcm;
 pub mod skip_id3;

@@ -318,3 +318,18 @@ fn sort_header_click_flips_sort_key_and_direction() {
     assert_eq!(harness.state().state().sort_key.as_str(), "artist");
     assert_eq!(harness.state().state().sort_dir.as_str(), "desc");
 }
+
+#[test]
+fn first_frame_does_not_nudge_the_volume_slider() {
+    // egui writes a slider's value back from the thumb's pixel position; with a
+    // 96 px track that rounds 70 up to 72 and reports `changed()` on frame one.
+    let mut harness = harness();
+    harness.run();
+    let commands = harness.state_mut().take_commands();
+    assert!(
+        !commands
+            .iter()
+            .any(|command| matches!(command, Command::SetVolume(_))),
+        "no volume command without user input, got {commands:?}"
+    );
+}

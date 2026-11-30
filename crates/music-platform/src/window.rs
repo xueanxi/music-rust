@@ -8,12 +8,15 @@ use std::path::Path;
 
 use music_core::{StateFile, WindowState};
 use tracing::{debug, warn};
-use windows::core::w;
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::core::{w, BOOL};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
-use windows::Win32::UI::WindowsAndMessaging::{CreateIconFromResourceEx, HICON, LR_DEFAULTCOLOR};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateIconFromResourceEx, EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId,
+    IsWindowVisible, HICON, LR_DEFAULTCOLOR,
+};
 
 use crate::monitor::{MonitorList, Rect};
 
@@ -229,6 +232,131 @@ pub fn window_rect(hwnd: HWND) -> Option<Rect> {
             w: rect.right.saturating_sub(rect.left),
             h: rect.bottom.saturating_sub(rect.top),
         })
+}
+
+/// First visible top-level window owned by `pid` (the music-rust frame).
+///
+/// Used to prove placement and to fill `E2eSnapshot.window_rect` without
+/// threading an HWND through the UI code. Returns `None` before the window
+/// exists.
+pub fn main_window_for_pid(pid: u32) -> Option<HWND> {
+    find_window(pid, true)
+}
+
+/// Like [`main_window_for_pid`], optionally including windows that are not
+/// visible yet (E2E creates the frame hidden, styles it, then shows it without
+/// activating).
+pub fn find_window(pid: u32, require_visible: bool) -> Option<HWND> {
+    struct Search {
+        pid: u32,
+        require_visible: bool,
+        found: Option<HWND>,
+        area: i64,
+    }
+
+    unsafe extern "system" fn callback(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        // SAFETY: `lparam` is the `&mut Search` passed by `main_window_for_pid`,
+        // which outlives the enumeration.
+        let search = unsafe { &mut *(lparam.0 as *mut Search) };
+        let mut owner = 0u32;
+        let _ = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut owner)) };
+        if owner == search.pid
+            && (!search.require_visible || unsafe { IsWindowVisible(hwnd) }.as_bool())
+            && unsafe { GetWindowTextLengthW(hwnd) } > 0
+        {
+            // Some processes own several titled windows (IME, helpers); the
+            // frame is the one with the largest area.
+            let area = window_rect(hwnd)
+                .map(|rect| i64::from(rect.w) * i64::from(rect.h))
+                .unwrap_or(0);
+            if search.found.is_none() || area > search.area {
+                search.found = Some(hwnd);
+                search.area = area;
+            }
+        }
+        BOOL(1)
+    }
+
+    let mut search = Search {
+        pid,
+        require_visible,
+        found: None,
+        area: -1,
+    };
+    let _ = unsafe {
+        EnumWindows(
+            Some(callback),
+            LPARAM((&mut search as *mut Search).cast::<core::ffi::c_void>() as isize),
+        )
+    };
+    search.found
+}
+
+/// [`window_rect`] for a handle stored as `usize` (see `instance.json`).
+pub fn window_rect_raw(hwnd: usize) -> Option<Rect> {
+    if hwnd == 0 {
+        return None;
+    }
+    window_rect(HWND(hwnd as *mut core::ffi::c_void))
+}
+
+/// Rect of the first visible top-level window owned by `pid`.
+pub fn process_window_rect(pid: u32) -> Option<Rect> {
+    main_window_for_pid(pid).and_then(window_rect)
+}
+
+/// Move and resize a window in physical pixels without activating it.
+///
+/// eframe sizes viewports in points, so at a non-96 DPI the created window
+/// comes out larger than the saved physical rect; this reasserts the exact
+/// geometry. `SWP_NOACTIVATE | SWP_NOZORDER` keeps focus where the user has it.
+pub fn place_window(hwnd: HWND, rect: &Rect) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        )
+    }
+    .is_ok()
+}
+
+/// Show a window without activating it (`SW_SHOWNOACTIVATE`).
+pub fn show_no_activate(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+    unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) }.as_bool()
+}
+
+/// Add `WS_EX_NOACTIVATE` and re-apply the frame style without activating.
+///
+/// Used by the process E2E runs: creating a visible window normally activates
+/// it, which steals focus from the user's foreground app (AGENTS.md rule 1).
+pub fn make_no_activate(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_NOACTIVATE,
+    };
+    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+    if style & WS_EX_NOACTIVATE.0 == 0 {
+        unsafe { SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (style | WS_EX_NOACTIVATE.0) as isize) };
+    }
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+        )
+    }
+    .is_ok()
 }
 
 /// §10.2 self-check: does a real window rect touch any monitor's working area?
