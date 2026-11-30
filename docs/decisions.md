@@ -1,82 +1,180 @@
-# 决策记录（music-rust）
+# 决策记录（music-rust v1）
 
-状态：**待审** ｜ 范围：v1 ｜ 本文是唯一的事实来源，冲突时以此为准。
+状态：**v2 定稿** ｜ 替代 v1（`1bd7ea1`）｜ 本文与 `architecture.md`、`ui.md`、`testing.md` 共同构成规格。
 
-## 0. 约束与验收口径
+## 0. v2 变更说明
+
+v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
+
+| 评审项 | 处置位置 |
+|---|---|
+| S1 E2E 不可驱动 | `testing.md` §5：kittest + 进程级 `E2eSnapshot` |
+| S2 窗口位置优先级 | 本文 P13 + `architecture.md` §10 |
+| S3 内存口径 | `testing.md` §6：`K32GetProcessMemoryInfo` 按 PID |
+| S4 错误类型/Track.error | `architecture.md` §4、§5 |
+| S5 AudioSink 缺能力 | `architecture.md` §3.3 |
+| S6 关停协议 | `architecture.md` §7 |
+| S7 TrackId | 本文 P16 + `architecture.md` §4.1 |
+| S8 原子写顺序 | `architecture.md` §9 |
+| S9 扫描代际/差集 | 本文 T10 + `architecture.md` §3.5 |
+| S10 文件夹管理入口 | `ui.md` §4.1 |
+| S11 消息枚举未定义 | `architecture.md` §5 |
+| S12 依赖白名单 | `architecture.md` §1.1 |
+| S13 随机袋 | `architecture.md` §4.3 |
+| S14 覆盖率门禁 | `testing.md` §2 |
+| S15 排序 | 本文 P17 |
+| S16 空格与搜索冲突 | 本文 P7 + `ui.md` §5 |
+| S17 prev/next/repeat | `ui.md` §5.1 |
+| S18 夹具 | `testing.md` §4.1 |
+| S19 性能夹具 | `testing.md` §7 |
+| S20/S21 数字口径 | 本文 §5 + `testing.md` §6 |
+| S22 像素单位 | 本文 P13.1 |
+| S23 窗口恢复 | 本文 P13.2 |
+| S24 单实例 | 本文 T18 |
+| S25 坏文件入库 | 本文 T11 |
+| S26 目录遍历端口 | `architecture.md` §3.4 |
+| S27 快照基线/字体 | `testing.md` §5.3 |
+| S28 不动磁盘 | 本文 P12.1 |
+| S29 人工验证 | `testing.md` §9 |
+| S30 深色标题栏 | `architecture.md` §10.3 |
+| S31 双 repo/写盘线程 | 本文 T9/T7 |
+| S32 拖放 | `architecture.md` §2.2 |
+| S33 数据目录回退 | 本文 T19 |
+| S34 版本锚定 | 本文 T1 + `architecture.md` §1.2 |
+| S35–S42 | 对应章节 |
+
+## 1. 约束
 
 | 项 | 值 |
 |---|---|
-| 平台 | Windows 11 x64，Windows 10 不支持 |
-| 交付形态 | 单 exe 绿色版，不写注册表、不装服务、无安装包 |
-| 内存 | Release 构建，**专用工作集**：稳态 ≤ 50 MB，最坏峰值 ≤ 80 MB |
-| 内存不计入 | GPU 显存、系统文件缓存（mmap 的字体/映射页按共享页计） |
-| 曲库规模 | 目标 1000–5000 首，设计上限 50 000 首 |
-| 格式 | v1 仅 MP3；解码器必须可插拔 |
-| 覆盖率 | 全局 ≥ 90%；`music-core` 白名单文件 100% |
-| E2E | 覆盖导入、播放、收藏、重启恢复、缺失标记五条主路径 |
+| 平台 | Windows 11 x64；不支持 Win10/ARM64 |
+| 工具链 | `rustc 1.100.0 (0ef1bc386 2026-11-09)`，`rust-toolchain.toml` 锁死 |
+| 交付 | 单 exe 绿色版；不写注册表、不装服务、无安装包 |
+| 内存 | Release 下**专用工作集**：稳态 ≤ 50 MB，峰值 ≤ 80 MB；测法见 `testing.md` §6 |
+| 曲库 | 目标 1000–5000 首；**v1 承诺到 20 000 首**，超过建议换 SQLite（`Repository` 已留口） |
+| 格式 | v1 仅 MP3；解码器经 trait 可插拔 |
+| 覆盖率 | workspace 全局 region ≥ 90%；白名单文件 100%（逐文件、表驱动用例） |
+| E2E | 五条主路径见 `testing.md` §5 |
 
-内存的测量方法固定为性能计数器 `\Process(<exe>)\Working Set - Private`，采样 3 次取中位数，不接受“任务管理器看着差不多”。测法与门禁见 `testing.md`。
+## 2. 产品决策
 
-## 1. 产品决策
+| 编号 | 决策 |
+|---|---|
+| **P1** | 简体中文界面，深色主题，极简无装饰；不跟随系统明暗 |
+| **P2** | 标准 Win11 标题栏，用 `DwmSetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE)` 强制深色；不自绘边框 |
+| **P3** | 不显示封面图，不解析内嵌图片（ID3 APIC 直接忽略） |
+| **P4** | 左侧三视图：全部歌曲 / 收藏 / 播放队列；不提供文件夹树 |
+| **P5** | 双击 = 当前视图整体成为队列，从该行开始播放 |
+| **P6** | 队列支持拖拽排序与单曲移除；拖拽后当前项跟着 TrackId 走 |
+| **P7** | 空格 = 播放/暂停，**仅当焦点不在文本输入框**（`ctx.wants_keyboard_input() == false`）；不新增其他快捷键；Tab 焦点遍历保留 |
+| **P8** | 不做：右键菜单、拼音搜索、m3u、托盘、全局热键、歌词、EQ、音量归一化、多语言、在线功能、自动更新、封面 |
+| **P9** | 外部文件不接管：不注册打开方式、不解析命令行文件参数 |
+| **P10** | 拖文件夹进窗口 = 导入（与按钮等价）；拖单个文件无反应；多个文件夹按顺序排队 |
+| **P11** | 记住文件夹，启动后台重扫；扫描不到的曲目标记 `problem = Missing` 并灰显，**不自动删除**；提供“清理失效项” |
+| **P12** | 用户主动“移除文件夹”时，删除该文件夹下的曲目记录与对应收藏；**仅删记录，绝不触碰磁盘** |
+| **P12.1** | 「移除文件夹」「清理失效项」**只能修改 `data/library.json`**；`music-core` 不依赖任何文件删除/写入 API（`walkdir` 与 `File::open` 只读）。由 `remove_folder_leaves_disk_untouched` 测试（前后 sha256 清单比对）保证 |
+| **P13** | 退出恢复：队列、当前曲目（进度归零）、音量、静音、排序、窗口位置/尺寸/最大化；**不自动播放** |
+| **P13.1** | `state.json` 与 Win32 一律**物理像素**；`ui.md` 的尺寸是逻辑 pt；换算只发生在 `music-app/src/window.rs` 一处 |
+| **P13.2** | 窗口恢复判定表：① 上次最大化 → 以最大化恢复，忽略矩形；② 否则矩形与所有显示器工作区求交，交面积 <30% 或标题栏不可见 → 平移到最近显示器居中；③ w/h clamp 到 `[720,480]` 且不超过工作区；④ 恢复后 `GetWindowRect` 自检，失败回退 900×600 居中。`MUSIC_WINDOW_POS` 若存在，**在读取 state 之后覆盖位置**（物理像素），并跳过自检回退 |
+| **P14** | 关闭窗口即退出，无托盘、无驻留 |
+| **P15** | 单实例，键为 `Local\music-rust-{sha1(data_dir)}`；细节见 T18 |
+| **P16** | `TrackId` = 规范化路径键，规则见 §4.1；它是 index / favorites / queue 的唯一主键 |
+| **P17** | 排序：默认标题升序；规则见 §4.2；排序状态持久化 |
+| **P18** | 文件夹管理入口见 `ui.md` §4.1：顶栏「添加文件夹」主按钮 + 「文件夹 (N)」popover（含移除、全部重扫）+ 条件出现的「清理失效项」 |
+| **P19** | 「清理失效项」= 删除所有 `problem == Missing` 的曲目及其收藏；二次确认，文案见 `ui.md` §4.1 |
+| **P20** | 恢复队列时若 `state.json` 中的 TrackId 不在库里 → 丢弃该项并记日志（不重建、不 panic） |
 
-| 编号 | 决策 | 理由 |
-|---|---|---|
-| P1 | 界面简体中文，深色主题，极简无装饰 | 用户定；不跟随系统明暗，避免两套配色都要验收 |
-| P2 | 标准 Win11 标题栏，不自绘无边框 | 圆角、吸附、最大化、触控手势全部白拿；自绘要多写 1 周且易出 DPI 问题 |
-| P3 | **不显示封面图** | 用户明确移除；省掉图片解码、缓存与列表高度抖动 |
-| P4 | 左侧三视图：全部歌曲 / 收藏 / 播放队列 | 与“添加文件夹”的心理模型一致，无需文件夹树 |
-| P5 | 双击 = 当前视图整体成为队列，从该曲开始 | 上下曲能自然走到视图末尾；不用维护第二套“队列来源”概念 |
-| P6 | 队列支持拖拽排序与单曲移除 | 用户勾选的唯一附加交互 |
-| P7 | 仅空格键 = 播放/暂停，不新增其他快捷键 | 用户定；只保留系统默认的 Tab 焦点遍历，不做自定义快捷键与冲突处理 |
-| P8 | 不做右键菜单、拼音搜索、m3u、托盘、全局热键、歌词、EQ、音量归一化、多语言、在线功能、自动更新 | 明确排除，v1 不实现，后续也不补 |
-| P9 | 外部文件不接管：不注册打开方式、不解析命令行文件参数 | 绿色版不碰系统；避免单实例转发文件参数的复杂度 |
-| P10 | 拖文件夹进窗口 = 导入该文件夹（与“添加文件夹”按钮等价）；拖单个 mp3 无反应 | 用户定 |
-| P11 | 记住文件夹，启动后台重扫；扫描不到的曲目标记“缺失”并灰显，**不自动删除**；提供“清理失效项”手动操作 | 一次慢挂载/杀软锁文件就能清空曲库，损失不可逆；灰显把决定权交回用户 |
-| P12 | 用户主动“移除文件夹”时，该文件夹下曲目连同收藏一并删除 | 用户定；这是显式操作，与 P11 的“扫描异常”不是同一类事件，文档中必须写明这个不对称 |
-| P13 | 退出恢复：队列、音量、窗口位置与尺寸；恢复当前曲目但进度归零，不自动播放 | 用户定 |
-| P14 | 关闭窗口即退出，无托盘、无后台驻留 | 与 P8 一致 |
-| P15 | 单实例：再次启动只把已有窗口提到前台，不新开进程 | 避免两个进程抢同一个 data 目录 |
-| P16 | 曲目身份 = 规范化绝对路径（小写、去 `\\?\` 前缀、去尾斜杠） | 5000 首规模下路径唯一且稳定；不用文件哈希，省一次全量 IO |
+## 3. 技术决策
 
-## 2. 技术决策
+| 编号 | 决策 |
+|---|---|
+| **T1** | 4 个 crate：`music-core` / `music-codec` / `music-platform` / `music-app`；根为 virtual workspace，版本集中在 `[workspace.dependencies]` |
+| **T2** | UI：`eframe 0.37` + `glow`；表格虚拟化用 `egui_extras::TableBuilder`（若探查否决则 `ScrollArea::show_rows`）；`accesskit` 开启 |
+| **T3** | 解码：`symphonia 0.6.1`，`default-features = false, features = ["mp3","id3v2","id3v1"]`；仅用于播放，不用于建库 |
+| **T4** | 元数据：`id3 1.17`（失败隔离好，`NoTag` 与损坏可区分）；标签缺失回退文件名 |
+| **T5** | 输出：WASAPI 共享模式，`AUTOCONVERTPCM \| SRC_DEFAULT_QUALITY \| EVENTCALLBACK`；源格式固定 44.1k/2ch/f32；`IAudioClient::Initialize(SHARED, …, 0 periodicity)` |
+| **T6** | 缓冲：`crossbeam_channel::bounded(10)`，每块 2048 帧（约 46 ms，合计约 460 ms）；解码端 `send_timeout(50ms)` 轮询取消 |
+| **T7** | 线程：UI / 扫描 / 播放（含解码）/ 输出（sink 内部）/ 持久化，共 5 条；关停协议见 `architecture.md` §7 |
+| **T8** | 字体：运行时用 `memmap2` 映射 `C:\Windows\Fonts\msyh.ttc`，经 `FontData::from_blob(Arc<Mmap>, 0)` 零拷贝注册（实测私有内存增量 0.0 MB，图集 16384×32 ≈ 2 MB）；缺失时回退 egui 默认字体并告警（中文会方框）。**不打包第三方字体**（授权与体积都不划算） |
+| **T9** | 持久化拆两个 repo：`LibraryRepo`（变更驱动，防抖 500 ms）与 `StateRepo`（退出/切歌/暂停，节流 2 s）；由独立 persist 线程写 |
+| **T10** | 扫描：`ScanSession` + `ScanId` + 按文件夹差集；同一时刻仅一个会话，新请求取消旧的；`Finished{ok:false}` 不参与差集 |
+| **T11** | 坏文件一律入库一行：ID3 坏 → `MetaUnreadable`；解码头/帧报错 → `DecodeFailed`；duration 未知 → `None` 显示 `--:--`；双击非 `None` 的 problem 行不播放并提示。**截断文件不算失败**：symphonia 对截断的末帧返回干净 EOS（实测），按“能播多少播多少”处理；不要用“解码包数少于参考值”去猜截断 |
+| **T12** | 测试注入：`NullAudioSink`、`FakeClock`、`FakeWalker`、`FakeMetadataReader`、`MemoryRepo` |
+| **T13** | 二进制 `#![windows_subsystem = "windows"]`，从第一次提交起 |
+| **T14** | 日志：`tracing` + `tracing-appender`，`music-rust.log` / `.log.1` 各 2 MB；默认 `warn`，`MUSIC_LOG=debug` 打开 |
+| **T15** | 时间源：`trait Clock { fn now(&self) -> Instant }`；`FakeClock` 用 `Mutex<Duration>` 偏移，`Clone` 共享 |
+| **T16** | 播放位置：`IAudioClock::GetPosition/GetFrequency`（频率是 8×采样率，实测 352 800）；`AudioSink::position()` 返回已播时长，暂停时冻结；**不用 frames_written**（领先一个缓冲 23.5 ms） |
+| **T17** | ID3 损坏导致 symphonia 整体 probe 失败 → 用 `SkipId3Source`（解析 10 字节头 + syncsafe 长度，跳过标签）重试一次；仍失败 → `DecodeFailed` |
+| **T18** | 单实例：`Local\` 互斥体（per data dir）；第一实例把 `{pid, hwnd, started_at}` 原子写入 `data/instance.json`；第二实例 `SendMessageTimeoutW(hwnd, WM_APP_ACTIVATE, …, 500ms)`，失败重试 10×100 ms；仍失败则正常启动；收到消息后 `SetForegroundWindow`，失败则 `FlashWindowEx`（不承诺置顶） |
+| **T19** | 数据目录：`MUSIC_DATA_DIR`（相对 → 相对 exe 目录）→ `<exe>\data` → `%LOCALAPPDATA%\music-rust\data`，第一个可写者胜出；全失败 → 只读模式（可播放、不保存，状态栏常驻提示） |
+| **T20** | 覆盖率：workspace 全量 `cargo llvm-cov --workspace --all-targets`；测试代码放 `src/**/tests.rs` 并由文件名正则排除，避免自我覆盖；排除表见 `testing.md` §2 |
+| **T21** | UI 测试用 `egui_kittest` 的交互与无障碍查询，**不用图像快照**（快照渲染器需要 `wgpu` feature，实测会 panic，且带来 260 MB 级内存与跨机器不确定）；视觉检查靠真实进程离屏 `PrintWindow` 截图人工审阅 |
 
-| 编号 | 决策 | 理由 / 代价 |
-|---|---|---|
-| T1 | 四个 crate：`music-core` / `music-codec` / `music-audio` / `music-app` | 用编译期依赖把 UI 与 OS API 挡在 core 外，100% 覆盖率白名单才有意义 |
-| T2 | UI 用 `eframe 0.37` + `glow`（OpenGL） | 实测 5000 行中文列表稳态 33.9 MB、滚动 38.7 MB；`egui_kittest` 可做无头 UI 测试；`accesskit` 能把控件暴露给 UIA |
-| T3 | 解码用 `symphonia`（纯 Rust） | MP3 足够成熟；FLAC/AAC/OGG 加一个 crate 即可，不用换架构 |
-| T4 | 输出用 WASAPI 共享模式 + `AUTOCONVERTPCM \| SRC_DEFAULT_QUALITY` | 44.1 kHz 交给 Windows 重采样，省掉自带重采样器与它的内存/延迟 |
-| T5 | 软件音量（f32 增益），不调端点音量 | 不污染系统音量；曲线 `gain = (v/100)^2.5`，避免低音量段过陡 |
-| T6 | 500 ms 环形缓冲（约 0.18 MB，44.1k/立体声/f32） | 足够吸收 UI 卡顿，又不至于让暂停/切歌有可感知延迟 |
-| T7 | 四条线程：UI / 扫描 / 解码 / 输出；`crossbeam-channel` 传命令与事件 | UI 线程永不阻塞；扫描与解码互不等待 |
-| T8 | 字体：运行时 mmap 系统 `msyh.ttc`，缺失时回退内置 Noto Sans SC 子集 | 不打包微软字体（授权不允许），mmap 页是共享页，不吃私有内存；实测 `include_bytes` 会让 exe +19 MB |
-| T9 | 持久化：`data/library.json` + `data/state.json`，tmp+rename 原子写，500 ms 防抖，退出时强制落盘 | 5000 首约 1–2 MB，解析 < 20 ms；换 SQLite 只替换 `Repository` 实现 |
-| T10 | 扫描：固定 4 个工作线程，先列目录再并发解析 ID3；结果分批送入 UI，扫描结束做一次差集得到“缺失”集合 | 5000 首冷扫目标 < 3 s，且扫描期间 UI 可交互 |
-| T11 | 元数据：ID3v2 优先，缺字段回退文件名（去扩展名），艺术家/专辑缺失显示“未知艺术家/未知专辑” | 不引入额外元数据库，复用 symphonia 的 metadata reader |
-| T12 | 测试注入：音频后端实现 `AudioSink` trait，测试用 `NullAudioSink`；测试进程强制离屏且 `SWP_NOACTIVATE` | 测试不出声、不弹窗、不抢焦点（见 `AGENTS.md`） |
-| T13 | 二进制 `#![windows_subsystem = "windows"]`，从第一次提交起 | 否则 conhost 会在主屏弹控制台窗口 |
-| T14 | 日志：`data/music-rust.log`，滚动上限 2 MB，只记警告与错误 | 排障需要，但不做遥测、不联网 |
+## 4. 关键规则
 
-## 3. 被否掉的方案（含实测）
+### 4.1 TrackId（P16）
+
+```
+1. 输入先 std::path::absolute()（相对路径禁止入库；相对 path 相对 exe 目录解析）。
+2. 内部保存两种形态：
+   path     = 绝对路径原文（用于打开与显示，保留大小写与 \\?\ 前缀）
+   id       = 规范化键，仅用于索引/收藏/队列：
+              a. 去除 \\?\ 与 \\?\UNC\ 前缀；
+              b. 分隔符统一为 '\'，去掉末尾分隔符；
+              c. Unicode NFC（unicode-normalization）；
+              d. 全量小写（char::to_lowercase，非 ASCII-only）；
+              e. 结果必须是合法 UTF-8（否则用 lossy 并在日志告警）。
+3. 打开文件时使用 path；若长度 > 240 字符，补回 \\?\ 前缀。
+4. 链接：walkdir follow_links=false，junction/symlink 不跟随，计数并 debug 日志。
+5. 硬链接：不同路径即不同曲目（v1 明确不支持按 inode 合并）。
+6. 嵌套文件夹：允许；移除文件夹时只删除“不再属于其他已登记文件夹”的曲目。
+7. 同一 id 二次入库：合并 folder 归属，保留首次的 Track 记录。
+```
+
+12 条表驱动用例（大小写、长路径、NFC/NFD、junction、嵌套、UNC、末尾斜杠、`.`、硬链接、相对路径、非 UTF-8 文件名、重复添加）为 `music-core` 100% 白名单的必备用例。
+
+### 4.2 排序（P17）
+
+```
+默认：标题升序。
+比较：NFC → 全角转半角 → 小写 → Unicode 码点序（不做拼音）。
+次序：missing 行永远排最后 → 主键比较 → TrackId 升序打破平局（全序，保证稳定）。
+空值：artist/album 空显示“未知艺术家/未知专辑”，排序时排在非空之后；duration None 排最后。
+扫描：Batch 内先按 TrackId 升序合并，插入后立即按当前排序重排 → 任意时刻顺序确定。
+持久化：state.json 的 sort_key / sort_dir。
+```
+
+### 4.3 排序与队列的关系
+
+双击时队列 = **当前视图在“搜索过滤后”的列表顺序**快照；队列一旦生成不再随排序变化重排（避免播放中被重排）。
+
+## 5. 数字口径
+
+- 内存：只认 `PROCESS_MEMORY_COUNTERS_EX2.PrivateWorkingSetSize`（任务管理器“内存(专用工作集)”同源）。首个整机基线（release、900×600、5000 行、13 个真实夹具、WASAPI 共享模式）为 **median 46.77 MB / peak 46.92 MB**（`docs/memory-log.md`；T09 用 40 样本复测为 median 48.05 / peak 52.95，峰值含启动，仍低于 80 MB 峰值预算）；同一进程的提交量比私有工作集高约 17 MB，总工作集更高——三者不可混用。探查程序（egui 0.37、1143×797、5000 行文本）曾是 43.7 MB，可作纯 UI 上限参考。
+- 预算余量只有约 3 MB：任何新增依赖、字体图集膨胀、图片缓存都会吃掉它。缓解顺序：缩窗口 → 减少常驻字形 → 关 accesskit → 才考虑放宽预算。
+- 性能：55 fps / 150 ms / 100 ms 三项的测法见 `testing.md` §8；不达标即回归。
+- 估算不进入合计：`architecture.md` §8 的表分“实测”与“估算”两列。
+
+## 6. 被否方案
 
 | 方案 | 实测 | 否决原因 |
 |---|---|---|
-| egui + wgpu | 空窗口专用工作集 263.7 MB | Intel 核显 Vulkan 驱动侧分配，超出预算 5 倍 |
-| Slint + 软件渲染 | 空窗口 5.4 MB；5000 行列表 37.3 MB / 滚动 45.1 MB；21 步/秒 | 内存贴预算上限、滚动只有 egui 的 1/3、离屏窗口 `PrintWindow` 返回全白，截图式视觉回归做不了 |
-| Slint + femtovg(OpenGL) | 空窗口 29.2 MB | 相对 egui 无内存优势，且多一层 .slint 构建步骤与 GUI 测试框架的授权问题 |
-| 原生 Win32 自绘 | 空窗口 1.2 MB | 列表虚拟化、文本排版、DPI、中文输入、滚动条全自研，工期 +3~4 周；自绘控件对 UIA 不可见，E2E 只能坐标点击 |
-| Tauri / WebView2 | 未测（多进程） | WebView2 是独立进程，50 MB 口径下必然超标；进程外内存只是换个地方记 |
-| 自带重采样（rubato） | —— | WASAPI 的 `AUTOCONVERTPCM` 已能做，少一个依赖、少一条内存与延迟路径 |
+| egui + wgpu | 空窗口 263.7 MB | 驱动侧分配，超预算 5 倍 |
+| Slint 软件渲染 | 空窗 5.4 MB；5000 行 37.3/45.1 MB；21 步/秒；离屏 `PrintWindow` 全白 | 内存贴顶、滚动 1/3、无法截图回归 |
+| Slint femtovg | 29.2 MB | 无内存优势，多一层构建与授权问题 |
+| 原生 Win32 自绘 | 1.2 MB | 工期 +3~4 周，UIA 不可见，E2E 只能坐标点击 |
+| Tauri/WebView2 | 未测 | 多进程，50 MB 口径必然超标 |
+| 自带重采样 | —— | `AUTOCONVERTPCM` 已覆盖 |
 
-> 实测环境：Windows 11 26200、Rust 1.100、x64，窗口置于离屏 `(-3000, 0)`，实测尺寸 1143×797（离屏时 winit 取 1.25 缩放），采样 3 次取中位数。测试机当时在跑用户的工作负载，绝对帧率偏悲观，横向比较有效。
+## 7. 已知风险与缓解
 
-## 4. 已知风险与缓解
-
-| 风险 | 影响 | 缓解 |
-|---|---|---|
-| egui 自身增长吃掉余量 | 稳态 33.9 MB 距 50 MB 还有 16 MB | 内存门禁脚本进 CI；每个 PR 记录稳态/滚动两个数，涨 3 MB 即红 |
-| 中文全字库内存 | 19 MB 的 ttc 若读进堆直接爆预算 | 强制 mmap；代码评审检查不得 `fs::read` 字体 |
-| WASAPI 设备切换/拔耳机 | 播放线程写失败 | 捕获 `AUDCLNT_E_DEVICE_INVALIDATED`，暂停并提示，不崩溃 |
-| 扫描时 UI 卡顿 | 5000 首冷扫 | 分片喂入（每 200 条一次），列表增量刷新 |
-| JSON 写坏 | 曲库丢失 | 原子写 + 启动时 `library.json.bak` 回退 |
-| 单实例竞态 | 双进程写同一文件 | 命名互斥体 `Global\music-rust-single`，拿不到锁就发激活消息后退出 |
+| 风险 | 缓解 |
+|---|---|
+| egui 增长吃掉余量 | 门禁脚本进 `tools/verify.ps1`；每次记录稳态/峰值 |
+| 字体图集只增不减 | 4 MB 上限 + 清空重建 + 内存脚本覆盖“滚动 5000 行” |
+| 驱动侧 GL 私有分配 | 基线机固定，记录 GPU/驱动版本；换机需重测 |
+| WASAPI 设备切换 | `AudioEvent::DeviceInvalidated` → Paused + 提示；不自动恢复 |
+| 扫描期 UI 卡顿 | 每批 200 条 + 每帧最多消费一批 |
+| JSON 写坏 | ReplaceFileW 备份 + `.bak` 回退 + 坏文件归档（保留 3 个） |
+| 双进程写库 | `Local\` 互斥体 + `instance.json` 激活 |
+| 覆盖率被 `#[cfg(test)]` 刷分 | 测试代码移出 `src`；`--ignore-filename-regex` 只排 `tests/` 与生成代码 |

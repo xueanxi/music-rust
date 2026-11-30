@@ -1,0 +1,335 @@
+//! kittest coverage for the T07 shell (`docs/testing.md` §5).
+//!
+//! No window is opened: `egui_kittest` drives the pure `App::ui` headlessly and
+//! hands the state back through `Harness::state()`. No GPU, no snapshots.
+
+use egui::{Event, Modifiers, PointerButton};
+use egui_kittest::{kittest::Queryable, Harness};
+use music_app::ui::theme;
+use music_app::{App, FakeBackend, UiState};
+use music_core::{Command, TrackId, ViewKind};
+
+const ROW_CLEAR: &str = "晴天 - 周杰伦 - 4:29";
+const ROW_MISSING: &str = "旧梦 - 未知艺术家 - 缺失，缺失";
+
+fn harness_with(app: App, size: egui::Vec2) -> Harness<'static, App> {
+    Harness::builder()
+        .with_size(size)
+        .with_context_setup(|ctx| {
+            // Same mmapped system font as production; without it kittest
+            // panics on the first Chinese glyph.
+            theme::setup_fonts(ctx);
+            theme::apply_style(ctx);
+        })
+        .build_ui_state(|ui, app: &mut App| app.ui(ui), app)
+}
+
+fn harness() -> Harness<'static, App> {
+    harness_with(
+        App::new(Box::new(FakeBackend::sample()), UiState::default()),
+        egui::vec2(900.0, 600.0),
+    )
+}
+
+fn click(harness: &Harness<'_, App>, label: &str) {
+    if let Some(node) = harness.get_all_by_label(label).next() {
+        node.click();
+    } else {
+        panic!("no accessible node labelled {label:?}");
+    }
+}
+
+/// A real double-click is two press/release pairs inside one frame. Kittest's
+/// `Node::click` runs one frame *per event*, which stretches two clicks to
+/// 0.75 s and falls outside egui's 0.3 s double-click window, so the events are
+/// injected together instead.
+fn double_click(harness: &mut Harness<'_, App>, label: &str) {
+    let Some(node) = harness.get_all_by_label(label).next() else {
+        panic!("no accessible node labelled {label:?}");
+    };
+    let pos = node.rect().center();
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::default(),
+    };
+    harness.input_mut().events.extend([
+        Event::PointerMoved(pos),
+        button(true),
+        button(false),
+        button(true),
+        button(false),
+    ]);
+    harness.step();
+}
+
+fn present(harness: &Harness<'_, App>, label: &str) -> bool {
+    harness.get_all_by_label(label).next().is_some()
+}
+
+#[test]
+fn thirteen_rows_render_with_chinese_text() {
+    let mut harness = harness_with(
+        App::new(Box::new(FakeBackend::sample()), UiState::default()),
+        egui::vec2(900.0, 800.0),
+    );
+    harness.run();
+
+    assert!(present(&harness, "13 首"), "track counter missing");
+    assert!(
+        present(&harness, "歌曲列表"),
+        "list accessibility name missing"
+    );
+    for (index, (title, artist, seconds)) in [
+        ("晴天", "周杰伦", 269u64),
+        ("夜空中最亮的星", "逃跑计划", 252),
+        ("稻香", "周杰伦", 223),
+        ("富士山下", "陈奕迅", 259),
+        ("起风了", "买辣椒也用券", 311),
+        ("演员", "薛之谦", 261),
+        ("成都", "赵雷", 328),
+        ("光年之外", "邓紫棋", 235),
+        ("平凡之路", "朴树", 302),
+        ("海阔天空", "Beyond", 325),
+        ("红豆", "王菲", 276),
+        ("岁月神偷", "金玟岐", 285),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let label = format!("{title} - {artist} - {}:{:02}", seconds / 60, seconds % 60);
+        assert!(present(&harness, &label), "row {index} missing: {label}");
+    }
+    assert!(
+        present(&harness, ROW_MISSING),
+        "missing row is not rendered"
+    );
+}
+
+#[test]
+fn click_selects_exactly_one_row() {
+    let mut harness = harness();
+    harness.run();
+
+    click(&harness, ROW_CLEAR);
+    harness.run();
+
+    let selected = harness
+        .state()
+        .state()
+        .selected
+        .clone()
+        .expect("a row should be selected");
+    assert_eq!(selected, TrackId(r"d:\music\01 晴天.mp3".to_owned()));
+}
+
+#[test]
+fn double_click_emits_set_queue_then_play() {
+    let mut harness = harness();
+    harness.run();
+
+    double_click(&mut harness, ROW_CLEAR);
+    harness.run();
+
+    let commands = harness.state_mut().take_commands();
+    assert_eq!(
+        commands.len(),
+        2,
+        "expected SetQueue then Play: {commands:?}"
+    );
+    match &commands[0] {
+        Command::SetQueue { items, start } => {
+            assert_eq!(items.len(), 13);
+            assert_eq!(
+                items[*start],
+                TrackId(r"d:\music\01 晴天.mp3".to_owned()),
+                "queue must start at the double-clicked row"
+            );
+        }
+        other => panic!("first command must be SetQueue, got {other:?}"),
+    }
+    assert!(matches!(commands[1], Command::Play));
+}
+
+#[test]
+fn enter_on_a_focused_row_starts_playback() {
+    let mut harness = harness();
+    harness.run();
+
+    click(&harness, ROW_CLEAR);
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    let commands = harness.state_mut().take_commands();
+    assert!(
+        matches!(commands.first(), Some(Command::SetQueue { .. })),
+        "Enter on the focused row must build the queue: {commands:?}"
+    );
+    assert!(matches!(commands.get(1), Some(Command::Play)));
+}
+
+#[test]
+fn space_toggles_only_when_search_has_no_focus() {
+    let mut harness = harness();
+    harness.run();
+
+    harness.key_press(egui::Key::Space);
+    harness.run();
+    assert_eq!(harness.state_mut().take_commands(), vec![Command::Toggle]);
+
+    // Focus the search box; Space must become text input, not transport.
+    click(&harness, "搜索");
+    harness.run();
+    assert!(harness.state().state().editing_search);
+
+    harness.key_press(egui::Key::Space);
+    harness.run();
+    assert!(
+        harness.state_mut().take_commands().is_empty(),
+        "Space in the search box must not emit Toggle"
+    );
+}
+
+#[test]
+fn sidebar_switches_views_and_clears_search() {
+    let mut harness = harness();
+    harness.run();
+
+    click(&harness, "收藏");
+    harness.run();
+    assert_eq!(harness.state().state().view, ViewKind::Favorites);
+    assert!(
+        present(&harness, "还没有收藏。点行首的 ♡ 收藏当前歌曲。"),
+        "favourites empty state must follow ui.md §4"
+    );
+
+    click(&harness, "播放队列");
+    harness.run();
+    assert_eq!(harness.state().state().view, ViewKind::Queue);
+    assert_eq!(harness.state().state().search, "");
+}
+
+#[test]
+fn folder_popover_opens_with_paths_and_actions() {
+    let mut harness = harness();
+    harness.run();
+
+    click(&harness, "文件夹列表");
+    harness.run();
+
+    assert!(harness.state().state().folders_open);
+    assert!(present(&harness, "已添加的文件夹"));
+    assert!(present(&harness, "移除文件夹 D:\\Music"));
+    assert!(present(&harness, "全部重扫"));
+    assert!(present(&harness, "清理失效项"));
+}
+
+#[test]
+fn remove_folder_dialog_opens_and_cancels() {
+    let mut harness = harness();
+    harness.run();
+
+    click(&harness, "文件夹列表");
+    harness.run();
+    click(&harness, "移除文件夹 D:\\Music");
+    harness.run();
+
+    match &harness.state().state().dialog {
+        Some(music_app::ui::dialogs::Dialog::RemoveFolder { path, count, .. }) => {
+            assert_eq!(path, "D:\\Music");
+            assert_eq!(*count, 13);
+        }
+        other => panic!("expected remove-folder dialog, got {other:?}"),
+    }
+
+    click(&harness, "取消");
+    harness.run();
+    assert!(harness.state().state().dialog.is_none());
+    assert!(harness.state_mut().take_commands().is_empty());
+}
+
+#[test]
+fn clean_missing_dialog_opens_and_cancels() {
+    let mut harness = harness();
+    harness.run();
+
+    click(&harness, "文件夹列表");
+    harness.run();
+    click(&harness, "清理失效项");
+    harness.run();
+
+    match &harness.state().state().dialog {
+        Some(music_app::ui::dialogs::Dialog::CleanMissing { count }) => assert_eq!(*count, 1),
+        other => panic!("expected clean-missing dialog, got {other:?}"),
+    }
+
+    click(&harness, "取消");
+    harness.run();
+    assert!(harness.state().state().dialog.is_none());
+    assert!(harness.state_mut().take_commands().is_empty());
+}
+
+#[test]
+fn missing_row_is_visible_but_not_playable() {
+    // The missing row sorts last, so give the table room for all 13 rows.
+    let mut harness = harness_with(
+        App::new(Box::new(FakeBackend::sample()), UiState::default()),
+        egui::vec2(900.0, 800.0),
+    );
+    harness.run();
+
+    assert!(
+        present(&harness, ROW_MISSING),
+        "missing row must stay visible"
+    );
+    assert!(present(&harness, "缺失"));
+
+    double_click(&mut harness, ROW_MISSING);
+    harness.run();
+    // The toast panel is laid out before the click is handled, so it shows on
+    // the next frame.
+    harness.run();
+
+    assert!(
+        harness.state_mut().take_commands().is_empty(),
+        "a missing row must not become the queue"
+    );
+    assert!(
+        present(&harness, "该文件已缺失：13 旧梦.mp3"),
+        "missing-row status message must follow ui.md §7"
+    );
+}
+
+#[test]
+fn sort_header_click_flips_sort_key_and_direction() {
+    let mut harness = harness();
+    harness.run();
+    assert_eq!(harness.state().state().sort_key.as_str(), "title");
+
+    click(&harness, "艺术家");
+    harness.run();
+    assert_eq!(harness.state().state().sort_key.as_str(), "artist");
+    assert_eq!(harness.state().state().sort_dir.as_str(), "asc");
+
+    click(&harness, "艺术家 ▲");
+    harness.run();
+    assert_eq!(harness.state().state().sort_key.as_str(), "artist");
+    assert_eq!(harness.state().state().sort_dir.as_str(), "desc");
+}
+
+#[test]
+fn first_frame_does_not_nudge_the_volume_slider() {
+    // egui writes a slider's value back from the thumb's pixel position; with a
+    // 96 px track that rounds 70 up to 72 and reports `changed()` on frame one.
+    let mut harness = harness();
+    harness.run();
+    let commands = harness.state_mut().take_commands();
+    assert!(
+        !commands
+            .iter()
+            .any(|command| matches!(command, Command::SetVolume(_))),
+        "no volume command without user input, got {commands:?}"
+    );
+}

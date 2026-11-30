@@ -1,0 +1,14 @@
+[package]
+name = "music-codec"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+music-core = { workspace = true }
+symphonia = { workspace = true }
+id3 = { workspace = true }
+
+[dev-dependencies]
+sha2 = { workspace = true }
+tempfile = { workspace = true }

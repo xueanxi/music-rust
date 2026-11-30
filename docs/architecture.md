@@ -1,227 +1,693 @@
-# 架构设计（music-rust）
+# 架构设计（music-rust v1 · v2）
 
-配套文档：`decisions.md`（为什么这么定）、`ui.md`（界面规格）、`testing.md`（怎么验）。
+配套：`decisions.md`（决策）、`ui.md`（界面）、`testing.md`（验收）。
+本文所有签名即契约：四个 crate 由不同 agent 并行实现，**以下类型不得擅自增删字段**；需要变更时先改本文并同步所有实现。
 
-## 1. Crate 划分与依赖方向
+## 1. 工程结构
+
+### 1.1 Crate 与依赖白名单
 
 ```
-            ┌────────────────┐
-            │   music-app    │  egui/eframe、装配、单实例、窗口生命周期
-            └───┬────┬───┬───┘
-                │    │   │
-     ┌──────────┘    │   └───────────┐
-     ▼               ▼               ▼
-┌─────────┐   ┌────────────┐   ┌────────────┐
-│music-   │   │ music-codec│   │ music-audio│
-│core     │◄──│ (symphonia)│   │  (WASAPI)  │
-└─────────┘   └────────────┘   └────────────┘
-     ▲               │               │
-     └───────────────┴───────────────┘
-        三者只依赖 music-core 的 trait
+music-core        纯逻辑，无 OS、无 UI
+music-codec       symphonia 解码 + id3 标签
+music-platform    WASAPI、Win32 窗口/单实例/字体/文件对话框
+music-app         egui 界面 + 装配 + 线程驱动（bin: music-rust）
 ```
 
-硬规则（用 `cargo-deny`/CI 检查依赖图强制执行）：
-
-- `music-core` 的依赖里**不允许**出现 `egui`、`eframe`、`windows`、`symphonia`、`cpal`。
-  它只依赖 `serde`、`thiserror`、`walkdir`、`crossbeam-channel`、`tracing`。
-- `music-codec` / `music-audio` 只实现 core 的 trait，不反向依赖 UI。
-- `music-app` 是唯一知道窗口、DPI、单实例、路径解析的 crate。
-
-## 2. music-core 模块
-
-| 模块 | 职责 | 100% 覆盖白名单 |
+| crate | runtime 依赖（只允许这些） | dev 依赖 |
 |---|---|---|
-| `model.rs` | `TrackId` / `Track` / `Folder` / `Queue` / `RepeatMode` 值类型与不变量 | 是 |
-| `library.rs` | 曲库聚合：加/删文件夹、应用扫描结果、缺失标记、清理失效项、收藏增删 | 是 |
-| `queue.rs` | 播放队列状态机：替换、追加、移除、拖拽重排、上一首/下一首、随机袋、循环模式 | 是 |
-| `scan.rs` | 目录遍历 + 元数据解析编排（并发度、分批回传、错误收集），`MetadataReader` 注入 | 是 |
-| `repo.rs` | `Repository` trait、JSON 实现、原子写、版本迁移、`.bak` 回退 | 是 |
-| `playback.rs` | 播放控制器：命令/事件、状态机、位置时钟、切歌与跳过策略 | 是 |
-| `ports.rs` | `AudioSource` / `SourceFactory` / `AudioSink` / `Clock` 等 trait 定义 | 是 |
-| `error.rs` | 分层错误类型 | 否（纯数据） |
+| `music-core` | `serde`(derive)、`serde_json`、`thiserror`、`walkdir`、`crossbeam-channel`、`tracing`、`unicode-normalization` | `tempfile`、`proptest` |
+| `music-codec` | `music-core`、`symphonia`、`id3`、`thiserror` | `tempfile`、`sha2` |
+| `music-platform` | `music-core`、`windows`、`memmap2`、`tracing`、`serde`、`serde_json` | `tempfile` |
+| `music-app` | 上述三个、`eframe`、`egui`、`egui_extras`、`crossbeam-channel`、`serde`、`serde_json`、`tracing`、`tracing-appender`、`tracing-subscriber` | `egui_kittest`、`tempfile` |
 
-## 3. 核心 trait（端口）
+**强制手段**：`music-app/tests/dep_guard.rs` 调用 `cargo metadata`，断言 `music-core` 的依赖集合 ⊆ 白名单、workspace 内没有两份 `egui`。违反即测试失败（不依赖 cargo-deny 的额外安装）。
+
+禁止：`music-core` 出现 `egui`/`eframe`/`windows`/`symphonia`/`cpal`/`id3`；`music-codec`/`music-platform` 反向依赖 `music-app`；任何 crate 依赖 `music-app`。
+
+### 1.2 版本锚定
+
+根 `Cargo.toml` 为 virtual workspace，`[workspace.dependencies]` 唯一版本源；各 crate 用 `foo.workspace = true`。
+
+```toml
+[workspace]
+members = ["crates/music-core", "crates/music-codec", "crates/music-platform", "crates/music-app"]
+resolver = "2"
+
+[workspace.dependencies]
+music-core = { path = "crates/music-core" }
+music-codec = { path = "crates/music-codec" }
+music-platform = { path = "crates/music-platform" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+walkdir = "2.5"
+crossbeam-channel = "0.5"
+tracing = "0.1"
+tracing-appender = "0.2"
+unicode-normalization = "0.1"
+tempfile = "3"
+proptest = "1"
+symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "id3v2", "id3v1"] }
+id3 = "1.17"
+windows = { version = "0.62", features = [
+  "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem",
+  "Win32_System_Com", "Win32_System_Com_StructuredStorage",
+  "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_Variant",
+  "Win32_Media_Audio", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm",
+] }
+memmap2 = "0.9"
+eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
+egui = { version = "0.37", features = ["default_fonts"] }
+egui_extras = "0.37"
+egui_kittest = { version = "0.37", features = ["eframe"] }
+```
+
+`music-core` 额外声明 feature：
+
+```toml
+[features]
+test-support = []   # 暴露 FakeClock / FakeTransport / MemoryRepo / FakeWalker / FakeMetadataReader
+```
+
+其他 crate 的 `[dev-dependencies]` 用 `music-core = { workspace = true, features = ["test-support"] }`；`NullSink` 不需要 feature，生产构建也用（`MUSIC_AUDIO=null`）。
+
+`rust-toolchain.toml`：
+
+```toml
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy", "llvm-tools-preview"]
+targets = ["x86_64-pc-windows-msvc"]
+```
+
+`rustfmt.toml`：`edition = "2021"`、`max_width = 100`。
+`Cargo.lock` 入仓；CI/verify 第一条命令 `cargo metadata --locked`。
+
+### 1.3 egui 0.37 的 API 事实（实测，写代码前先读）
+
+- `eframe::App` **没有 `update`**，唯一必填方法是 `fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame)`；另有可选的 `fn logic(&mut self, ctx: &Context, frame: &mut Frame)` 与 `fn on_exit(&mut self, gl: Option<&glow::Context>)`。
+- `SidePanel` / `TopBottomPanel` **已不存在**：用 `egui::Panel::left(id).exact_size(160.0).frame(f).show(ui, |ui| …)`、`Panel::top(..)`、`Panel::bottom(..)`；`CentralPanel` 用 `no_frame()` / `default_margins()`。
+- `FontData::from_blob(Arc<dyn AsRef<[u8]> + Send + Sync>, index)` 可零拷贝持有 `memmap2::Mmap`；`from_owned` 会复制 19 MB。`music-platform` 不依赖 egui，返回 `SystemFont { blob: Arc<Mmap>, index: u32 }`，由 `music-app` 调 `FontData::from_blob` 转换。
+- `TableBuilder` 在 0.37 仍虚拟化（`body.rows(40.0, 5000, …)` 只布局可见行，实测 0.31 ms/帧）；但 `TableRow::response()` 只是各单元格响应的并集，单元格必须 `Sense::click()` 才能触发整行点击。
+- `dropped_files` 已改为 `Vec<Arc<dyn DroppedFile>>`，字段变方法：`f.path() -> &Path`、`f.bytes()`；`hovered_files` 每帧都触发，需要去重。
+- egui 0.37 的字体图集是 16384×32 的条带（约 200 个汉字字形 ≈ 2 MB），不是 2048²。
+
+## 2. 模块地图
+
+### 2.1 music-core
+
+| 模块 | 职责 | 100% 白名单 |
+|---|---|---|
+| `model.rs` | `TrackId`、`Track`、`TrackProblem`、`Folder`、`FolderId`、`RepeatMode`、`PlaybackState` | 是 |
+| `timeline.rs` | `TrackKey` 规范化、排序比较器、`Collator` | 是 |
+| `library.rs` | 曲库聚合：增删文件夹、合并扫描批、缺失标记、收藏、清理失效项 | 是 |
+| `queue.rs` | 队列状态机（随机袋、repeat、prev/next 决策） | 是 |
+| `player.rs` | `PlayerCore`：命令→状态迁移，依赖 `Transport` 端口，不碰线程 | 是 |
+| `scan.rs` | 扫描编排：遍历→元数据→分批；`ScanSession` 代际 | 是 |
+| `repo.rs` | 两个 Repository trait 的 JSON 实现、原子写、迁移、`.bak` 回退 | 是 |
+| `ports.rs` | trait 定义（无可执行行，**不在** 100% 名单） | 否 |
+| `null_sink.rs` | `NullSink`：不打开设备的 `AudioSink` 实现，用 `Clock` 推进位置；生产（`MUSIC_AUDIO=null`）与测试共用 | 是 |
+| `test_support.rs` | `FakeClock`、`FakeTransport`、`FakeAudioSource`、`MemoryRepo`、`FakeWalker`、`FakeMetadataReader`；由 feature `test-support` 暴露给其他 crate 的测试 | 否（排除） |
+| `error.rs` | 错误枚举 | 否（只读数据） |
+| `volume.rs` | 音量曲线 `volume_to_gain` | 是 |
+
+### 2.2 music-app
+
+| 模块 | 职责 | 覆盖率 |
+|---|---|---|
+| `main.rs` | `AppConfig`、文件日志、`host::run` | 排除 |
+| `app.rs` | `App`：状态、输入、事件消费、`e2e_snapshot` | 覆盖（kittest + E2E） |
+| `ui/*.rs` | 侧栏、表格、播放条、popover、提示条 | 覆盖（kittest） |
+| `backend.rs` | `LiveBackend`：库/队列镜像、扫描消息、`HostRequest` | 覆盖（E2E 进程） |
+| `host.rs` | eframe 宿主：命令分发、拖放导入、关闭协议、`MUSIC_E2E_DUMP` | 覆盖（E2E 进程） |
+| `perf.rs` | `MUSIC_PERF=1`：帧耗时分位数、点击出声/seek 延迟状态机 | 覆盖（单测） |
+| `wiring.rs` | 按 §10.1 顺序装配播放线程、扫描器、持久化与 UI | 排除（装配） |
+| `playback_thread.rs` | 驱动 `PlayerCore` 的循环（薄） | 排除（线程壳） |
+| `persist_thread.rs` | 防抖写盘（薄） | 排除（线程壳） |
+
+排除名单必须与 `testing.md` §2 的 `coverage-exclude.txt` 完全一致。
+
+### 2.3 App 与 UI 的接缝（决定 kittest 能不能用）
 
 ```rust
-pub struct SourceSpec { pub sample_rate: u32, pub channels: u16, pub duration: Option<Duration> }
+/// 纯 UI：不出现 eframe / Frame / HWND / 线程 / 文件 IO。
+pub struct App { /* UiState + Box<dyn AppBackend> */ }
+
+impl App {
+    pub fn new(backend: Box<dyn AppBackend>, initial: UiState) -> Self;
+    pub fn ui(&mut self, ui: &mut egui::Ui);
+    pub fn take_commands(&mut self) -> Vec<Command>;
+}
+
+/// 生产环境的 eframe 适配层，只有这一个类型实现 eframe::App。
+pub struct EframeApp { inner: App }
+impl eframe::App for EframeApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) { self.inner.ui(ui) }
+}
+
+/// UI 读取与写入的唯一通道；T08 用通道实现，T07 的测试用假实现。
+pub trait AppBackend: Send {
+    fn library(&self) -> &Library;
+    fn queue(&self) -> &Queue;
+    fn player(&self) -> &PlayerState;
+    fn position(&self) -> Duration;
+    fn scan_progress(&self) -> ScanProgress;
+    fn message(&self) -> Option<String>;
+    /// 播放线程/扫描线程推来的事件，UI 每帧排空。
+    fn drain_events(&mut self) -> Vec<PlaybackEvent>;
+    fn drain_scan(&mut self) -> Vec<ScanMsg>;
+}
+```
+
+约束：
+- `App::ui` 的签名里不得出现 `eframe::Frame`、`&mut dyn Any` 或任何 OS 类型；kittest 直接构造 `App` 并逐帧调用 `ui`。
+- **命令只有一个出口**：UI 把 `Command` push 进 `App` 内部的 `Vec`，T08 每帧 `take_commands()` 后转发；`AppBackend` 不提供 `dispatch`。
+- `EframeApp` 只做转发与 `request_repaint` 节流（播放中 60 Hz，空闲 2 Hz）。
+
+## 3. 端口（ports.rs）
+
+### 3.1 解码
+
+```rust
+pub struct SourceSpec {
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub duration: Option<Duration>,
+}
+
 pub enum ChunkStatus { Data, Eof }
 
-/// 一个已打开的音频流。格式无关，MP3 只是它的第一个实现。
+/// 一个已打开的音频流。格式无关；MP3 只是第一个实现。
 pub trait AudioSource: Send {
     fn spec(&self) -> SourceSpec;
     fn seek(&mut self, to: Duration) -> Result<(), DecodeError>;
-    /// 追加写入 out（f32 交错采样），返回是否还有数据。
-    fn next_chunk(&mut self, out: &mut Vec<f32>) -> Result<ChunkStatus, DecodeError>;
+    /// 向下取整到帧边界；返回本次写入的帧数（0 且 Eof 表示结束）。
+    fn next_chunk(&mut self, max_frames: usize) -> Result<(Vec<f32>, ChunkStatus), DecodeError>;
 }
 
-/// 按扩展名注册的工厂：新增一种格式 = 新增一个实现 + 一行注册。
 pub trait SourceFactory: Send + Sync {
     fn extensions(&self) -> &'static [&'static str];
     fn open(&self, path: &Path) -> Result<Box<dyn AudioSource>, DecodeError>;
 }
+```
 
-/// 音频输出。生产实现是 WASAPI 共享模式，测试实现是 NullAudioSink。
+### 3.2 播放传输（供 `PlayerCore` 使用）
+
+```rust
+/// PlayerCore 只认这个端口；生产实现 = 解码器 + AudioSink，测试实现 = FakeTransport。
+pub trait Transport: Send {
+    fn open(&mut self, path: &Path, spec_hint: Option<Duration>) -> Result<SourceSpec, DecodeError>;
+    fn seek(&mut self, to: Duration) -> Result<(), DecodeError>;
+    fn next_chunk(&mut self, max_frames: usize) -> Result<Option<AudioChunk>, DecodeError>;
+    /// 队列满时把块原样退回。
+    fn submit(&mut self, chunk: AudioChunk) -> Result<Option<AudioChunk>, AudioError>;
+    fn flush(&mut self) -> Result<(), AudioError>;
+    fn set_gain(&mut self, gain: f32);
+    fn position(&self) -> Duration;
+    fn poll_event(&mut self) -> Option<AudioEvent>;
+}
+```
+
+### 3.3 音频输出
+
+```rust
+pub type AudioChunk = Box<[f32]>; // 交错采样
+
+pub enum AudioEvent {
+    Underrun,
+    DeviceInvalidated,
+    DeviceChanged { sample_rate: u32 },
+    Closed,
+}
+
 pub trait AudioSink: Send {
-    fn start(&mut self, spec: SourceSpec, rx: AudioReceiver) -> Result<(), AudioError>;
-    fn pause(&mut self) -> Result<(), AudioError>;
-    fn resume(&mut self) -> Result<(), AudioError>;
-    fn set_volume(&mut self, volume: u8);           // 0..=100
-    fn stop(&mut self) -> Result<(), AudioError>;
+    fn start(&mut self, spec: SourceSpec) -> Result<(), AudioError>;
+    /// 非阻塞；内部队列满（约 460 ms）时返回 Ok(Some(chunk)) 把数据退回。
+    fn submit(&mut self, chunk: AudioChunk) -> Result<Option<AudioChunk>, AudioError>;
+    /// 丢弃内部队列并 IAudioClient::Reset；不重建端点。用于 seek / 切歌。
+    fn flush(&mut self) -> Result<(), AudioError>;
+    fn set_gain(&mut self, gain: f32);
+    /// 已播时长；IAudioClock 基准，暂停时冻结，跨 seek 重新锚定。
+    fn position(&self) -> Duration;
+    fn poll_event(&mut self) -> Option<AudioEvent>;
+    fn pause(&mut self);   // 可逆的端点 Stop，位置冻结，端点不重建
+    fn resume(&mut self);
+    fn stop(&mut self);    // 换曲：清队列 + 位置重锚
+}
+```
+
+约束：
+- `position()` 用 `IAudioClock::GetPosition()/GetFrequency()`；实测频率为 8×采样率（44.1k → 352 800），必须用 `GetFrequency` 归一化，禁止写死。
+- 设备时钟只数“自打开以来播了多少帧”，不知道解码器的新时间戳：`Transport::seek(to)` 必须记录 `seek_base = to` 与 `anchor = sink.position()`，`position() = seek_base + (sink.position() - anchor)`；否则 seek 后进度条仍停在旧位置（T09 实测）。
+- `submit` 绝不阻塞，保证播放线程能在 5 ms 内响应 Stop/Seek。
+- `flush` 只 Reset，不重建 `IAudioClient`（实测重初始化 >100 ms）。
+- 增益曲线在 `music-core::volume` 计算，sink 只做乘法。
+
+### 3.4 文件系统与元数据
+
+```rust
+pub enum WalkError {
+    PermissionDenied(PathBuf),
+    TooLong(PathBuf),
+    LinkLoop(PathBuf),
+    Io(PathBuf, std::io::Error),
 }
 
-/// 持久化。JSON 换 SQLite 时只替换实现，上层零改动。
-pub trait Repository: Send + Sync {
-    fn load(&self) -> Result<Persisted, RepoError>;
-    fn save(&self, data: &Persisted) -> Result<(), RepoError>;
+pub trait DirWalker: Send + Sync {
+    /// 目录错误以 Err 项出现在流里，不中断遍历。不跟随 symlink/junction。
+    fn walk(&self, root: &Path) -> Box<dyn Iterator<Item = Result<PathBuf, WalkError>> + Send + '_>;
 }
 
-/// 元数据解析，注入以便测试伪造坏文件/慢文件。
 pub trait MetadataReader: Send + Sync {
     fn read(&self, path: &Path) -> Result<TrackMeta, MetaError>;
 }
 
-/// 时间源，让“播放 3 秒后上一首回开头”这类规则可确定性测试。
-pub trait Clock: Send + Sync { fn now(&self) -> Duration; }
+pub struct TrackMeta {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub duration: Option<Duration>,
+}
+
+pub trait Clock: Send + Sync {
+    fn now(&self) -> Instant;
+}
 ```
+
+### 3.5 扫描会话
+
+```rust
+pub struct ScanId(pub u64);
+pub struct FolderId(pub String); // 规范化路径键
+
+pub enum ScanMsg {
+    Started  { id: ScanId, folder: FolderId },
+    Batch    { id: ScanId, folder: FolderId, tracks: Vec<Track> },
+    FolderFailed { id: ScanId, folder: FolderId, error: MetaError },
+    Finished { id: ScanId, folder: FolderId, ok: bool },
+}
+
+pub trait Scanner: Send + Sync {
+    fn start(&self, id: ScanId, folder: &Folder, tx: Sender<ScanMsg>) -> ScanHandle;
+}
+pub struct ScanHandle { /* cancel() */ }
+```
+
+规则（实现与测试都必须遵守）：
+1. 全局同一时刻只有一个 `ScanId`；新扫描先 `cancel()` 旧句柄。
+2. UI 丢弃 `id != current_scan` 的一切消息。
+3. **差集按文件夹**：只对 `Finished{ok:true}` 的文件夹计算；`ok:false` 时该文件夹内曲目的 `problem` 保持原值。
+4. 移除文件夹时立即 `cancel()` 并丢弃该 `FolderId` 的在途消息。
+
+### 3.6 持久化
+
+```rust
+pub trait LibraryRepo: Send + Sync {
+    fn load(&self) -> Result<LibraryFile, RepoError>;
+    fn save(&self, data: &LibraryFile) -> Result<(), RepoError>;
+}
+pub trait StateRepo: Send + Sync {
+    fn load(&self) -> Result<StateFile, RepoError>;
+    fn save(&self, data: &StateFile) -> Result<(), RepoError>;
+}
+```
+
+两个 trait 分开：库是“变更驱动”，状态是“退出/节流驱动”，不能共用一次写。
 
 ## 4. 数据模型
 
+### 4.1 标识
+
 ```rust
-pub struct TrackId(String);                 // 规范化绝对路径，见 decisions P16
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TrackId(pub String);   // 规范化键，见 decisions §4.1
+
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct FolderId(pub String);
+```
+
+`Track.path` 保存**原始绝对路径**（用于打开），`TrackId` 只用于索引。二者不可混用。
+
+### 4.2 曲目与曲库
+
+```rust
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackProblem { Missing, DecodeFailed, MetaUnreadable, PermissionDenied }
 
 pub struct Track {
     pub id: TrackId,
-    pub path: PathBuf,                      // 原始路径，仅用于显示与打开
+    pub path: String,          // 原始绝对路径
     pub title: String,
-    pub artist: String,
+    pub artist: String,        // 空 → 显示“未知艺术家”
     pub album: String,
-    pub duration: Option<Duration>,
-    pub missing: bool,                      // P11：扫描不到时置位，不删除
+    pub duration_ms: Option<u64>,
+    pub problem: Option<TrackProblem>,
+    pub added_seq: u64,        // 入库序号，仅用于“最近添加”与稳定排序
+}
+
+pub struct Folder {
+    pub id: FolderId,
+    pub path: String,
+    pub unavailable: bool,     // 根不存在/无权限；不清空其曲目的 problem
 }
 
 pub struct Library {
-    folders: Vec<Folder>,                   // 用户添加的文件夹（含扫描状态）
-    tracks: Vec<Track>,
-    index: HashMap<TrackId, usize>,
-    favorites: BTreeSet<TrackId>,           // 收藏是独立集合，指向上面的曲目
+    pub folders: Vec<Folder>,
+    pub tracks: BTreeMap<TrackId, Track>, // 按 id 有序，天然满足“唯一 + 升序”
+    pub favorites: Vec<TrackId>,          // 最近收藏在前
+    pub next_seq: u64,                    // added_seq 的分配器
 }
+// 落盘用 `LibraryFile { tracks: Vec<Track> }`（按 id 升序）作为序列化契约，
+// 运行时用 BTreeMap；两者用 From 互转。
+```
 
+不变量：
+1. `tracks` 的 key 唯一且有序（BTreeMap 保证），落盘时导出为升序 `Vec`。
+2. `favorites ⊆ tracks`，顺序 = 收藏时间倒序。
+3. `problem == Missing` 只由“扫描成功后的差集”设置；`DecodeFailed` 只在播放失败时设置；两者互不覆盖。
+4. 移除文件夹后，仅当曲目不在任何剩余文件夹的路径前缀下时才删除。
+
+### 4.3 队列
+
+```rust
 pub struct Queue {
     items: Vec<TrackId>,
     current: Option<usize>,
-    repeat: RepeatMode,                     // Off / All / One
+    repeat: RepeatMode,          // Off | All | One
     shuffle: bool,
-    shuffle_bag: Vec<usize>,                // 随机袋，播完一轮才重洗
+    bag: VecDeque<TrackId>,      // 本轮尚未播放的随机顺序（存 id，不存索引）
+    played: HashSet<TrackId>,    // 本轮已播放
 }
 ```
 
-不变量（用 proptest 守）：
+不变量（proptest 守）：
+1. `current = Some(i) => i < items.len()`。
+2. `items` 无重复；重复 `push` 只移动位置。
+3. `bag ∪ played ⊆ items`，`bag ∩ played = ∅`，`bag` 内无重复。
+4. 任何 `items` 变更（替换/删除/重排）只从 `bag`/`played` 移除已不存在的 id，**不重洗**。
+5. `bag` 空且 `repeat != Off` 时，用 `items - played` 重填；若 `played` 已覆盖全部，清空 `played` 后重填。
 
-1. `queue.current` 为 `Some(i)` 时必有 `i < items.len()`。
-2. `items` 里不允许出现重复 `TrackId`；重复添加只移动位置，不新增条目。
-3. `favorites ⊆ tracks`（曲目被移除文件夹时同步移除收藏，见 P12）。
-4. 随机袋长度恒等于 `items.len()`，且在本轮内不重复。
+### 4.4 播放状态
 
-## 5. 播放状态机
+```rust
+pub enum PlaybackState { Idle, Loading, Playing, Paused, Error }
 
-```
-Idle ──Load──► Loading ──ok──► Playing ⇄ Paused
-                 │                │
-                 └─err─► Error    ├─Eof─► (repeat? 下一首 : Ended→Idle)
-                                  └─Stop─► Idle
-```
-
-- `Playing → Paused` 只暂停输出线程，解码线程阻塞在环形缓冲上，不做重解码。
-- 切歌 = `Stop` 当前源 → 打开新源 → 清空环形缓冲 → `seek(0)` → `Play`。
-- 播放失败（坏文件/无法解码）：标记该曲 `missing=false, error`，**自动跳下一首**，状态栏提示一次；连续 3 首失败则停止并提示，避免死循环。
-- 位置来源：已写入输出设备的帧数（`frames_written / sample_rate`），不是墙上时钟，避免暂停/seek 后漂移。
-
-## 6. 线程与通道
-
-```
-┌────────────┐  Command   ┌──────────────────┐  AudioChunk  ┌────────────┐
-│  UI 线程    │───────────►│ 播放控制线程      │─────────────►│ 输出线程   │
-│ (eframe)    │◄───────────│ 解码 + 状态机     │  环形缓冲     │ (WASAPI)   │
-└─────┬──────┘   Event    └──────────────────┘              └────────────┘
-      │
-      │ ScanBatch / ScanDone
-      ▼
-┌────────────────┐
-│ 扫描线程池 (4)  │  walkdir + MetadataReader
-└────────────────┘
+pub struct PlayerState {
+    pub queue: Vec<TrackId>,
+    pub current: Option<usize>,
+    pub repeat: RepeatMode,
+    pub shuffle: bool,
+    pub volume: u8,       // 0..=100
+    pub muted: bool,
+    pub position_ms: u64, // 恢复时强制 0
+}
 ```
 
-| 通道 | 类型 | 背压策略 |
+## 5. 消息枚举（冻结）
+
+```rust
+pub enum Command {
+    SetQueue { items: Vec<TrackId>, start: usize },
+    Play, Pause, Toggle, Stop,
+    Next, Prev,
+    Seek(Duration),
+    SetVolume(u8), ToggleMute,
+    SetRepeat(RepeatMode), SetShuffle(bool),
+    QueueMove { from: usize, to: usize },
+    QueueRemove { index: usize },
+    ImportFolders(Vec<PathBuf>),
+    RemoveFolder(FolderId),
+    RescanAll,
+    CleanMissing,
+    Shutdown,
+}
+
+pub enum PlaybackEvent {
+    State(PlaybackState),
+    TrackChanged { id: TrackId, index: usize },
+    Position { position_ms: u64, duration_ms: Option<u64> },
+    TrackFailed { id: TrackId, problem: TrackProblem },
+    Audio(AudioEvent),
+    QueueChanged { len: usize, current: Option<usize> },
+}
+
+pub enum SaveRequest { Library, State, Both }
+```
+
+`Position` 不走通道：播放线程写 `Arc<AtomicU64>`，UI 每帧读；其余事件走 `bounded(256)`，`send` 阻塞由 UI 保证每帧排空。
+
+## 6. 播放语义
+
+### 6.1 状态迁移
+
+```
+Idle --SetQueue/Play--> Loading --open ok--> Playing
+Loading --open err--> Error(跳下一首) 
+Playing <-> Paused
+Playing --Eof(repeat=One)--> seek(0) 继续 Playing
+Playing --Eof(repeat=All)--> 下一首
+Playing --Eof(repeat=Off, 末项)--> Idle(position=0)
+任意 --Shutdown--> Idle -> 线程退出
+```
+
+### 6.2 prev / next 矩阵
+
+| 操作 | 条件 | 行为 |
 |---|---|---|
-| UI → 播放控制 | `crossbeam_channel::Sender<Command>` | 无界（命令短小），合并连续 Seek |
-| 播放控制 → UI | `Sender<PlaybackEvent>` | 有界 256；`Position` 事件 200 ms 节流，拥塞时丢弃旧位置事件 |
-| 播放控制 → 输出 | 环形缓冲（500 ms）+ 事件句柄 | 满则解码线程阻塞等待；空则输出静音并上报 underrun |
-| 扫描 → UI | `Sender<ScanMsg>` | 每 200 条一批，UI 每帧最多消费一批，避免一次插入 5000 行卡帧 |
+| `Prev` | `position > 3s` | seek(0)，保持 Playing |
+| `Prev` | 否则，有前一项 | 前一项，从头播放 |
+| `Prev` | 否则（首项） | seek(0)，保持当前状态 |
+| `Next` | 非末项 | 下一项 |
+| `Next` | 末项 + `Off` | 停止（Idle，进度 0） |
+| `Next` | 末项 + `All` | 回到第 0 项 |
+| `Next` | 末项 + `One` | 前进到下一项（手动优先，不回绕） |
+| `Eof` | `One` | `seek(0)` 重播，不重开文件 |
+| `Eof` | `All` | 下一项；末项回绕 0 |
+| `Eof` | `Off` | Idle |
+| 随机 | `shuffle=true` | `Next`/`Eof` 从 `bag` 取；`Prev` 仍按 `items` 顺序 |
 
-UI 线程每帧做的事固定为：`drain(events)` → 更新视图模型 → `egui::Context::run`。不做 IO、不做解码、不 join 线程。
+`volume_to_gain(v) = (v / 100.0).powf(2.5)`；`muted` 时 gain = 0，`volume` 保留。
 
-## 7. 内存预算拆账
+### 6.3 失败处理
 
-| 项 | 估算 | 依据 |
+- `open` 失败 → `TrackFailed{problem: DecodeFailed}` → 自动跳下一首；连续 3 次失败 → `State(Error)` 并停止。
+- 播放中解码失败 → 同上。
+- `AudioEvent::DeviceInvalidated` → `State(Paused)`，位置保留，提示“音频设备已断开”；不自动恢复。
+- `AudioEvent::Underrun` → 记 debug 日志，不改变状态（不跳歌）。
+
+## 7. 线程与关停
+
+```
+UI(主线程) ──Command──► 播放线程(PlayerCore + Transport)
+   ▲                        │  submit/position
+   │  PlaybackEvent         ▼
+   └──────────────────── 输出线程(IAudioSink 内部, WASAPI 事件循环)
+
+UI ──ScanMsg──► 扫描线程池(4 workers, DirWalker + MetadataReader)
+UI ──SaveRequest──► 持久化线程(防抖, Library/State 两个文件)
+```
+
+| 通道 | 容量 | 策略 |
 |---|---|---|
-| egui/glow 空窗口 | 30.5 MB | 实测 |
-| 字体图集 + CJK 字形 + 5000 行文本布局 | +3.4 MB | 实测 33.9 MB |
-| 曲库模型（5000 条 Track 字符串） | +1.5 MB | 每条约 300 B |
-| 解码器状态（symphonia）+ 环形缓冲 | +1.2 MB | 0.18 MB 缓冲 + 解析器 |
-| 保存时 serde 序列化峰值 | +2.5 MB | 1–2 MB JSON |
-| 杂项（通道、日志、状态） | +1.5 MB | —— |
-| **稳态合计** | **≈ 40 MB** | 门禁 50 MB |
-| **峰值（扫描 + 保存 + 滚动）** | **≈ 48 MB** | 门禁 80 MB |
+| `Command` | unbounded | 播放线程每轮 `try_recv` 排空；连续 `Seek` 只保留最后一个，但遇到非 Seek 命令必须保持顺序 |
+| `PlaybackEvent` | `bounded(256)` | UI 每帧排空；`TrackFailed` 等关键事件不允许丢 |
+| `Position` | `Arc<AtomicU64>` | 覆盖写，无通道 |
+| `ScanMsg` | `bounded(512)` | 扫描线程 `send` 阻塞；UI 每帧最多消费 1 批（200 条） |
+| `SaveRequest` | `bounded(64)` | UI `try_send`；满则合并为 `Both` |
 
-任何新增依赖必须在这里加一行，并说明它占多少；没有数字的依赖不进主干。
+**关停协议（必须逐字实现）**：
 
-## 8. 磁盘布局与持久化
+1. 窗口 `CloseRequested` → 停止接收输入 → 发 `Command::Shutdown`（非阻塞）。
+2. UI 线程**同步**执行最后一次 `SaveRequest::Both` 落盘（此时允许阻塞，稳态规则不再适用）。
+3. 播放线程收到 `Shutdown`：置 `cancelled` → 调 `transport.flush()` 丢弃缓冲 → `sink.stop()` → 退出循环。
+4. UI 用 `join` 等待播放线程 ≤ 1 s；超时则记 `shutdown timeout` 并 `std::process::exit(0)`。
+5. 扫描线程：`cancel()` 所有句柄，join ≤ 500 ms，超时同样放弃。
+6. 持久化线程：flush 队列后 join ≤ 1 s。
+
+单测：`shutdown_while_buffer_full_terminates_within_1s`（用 `FakeTransport` 构造满缓冲）。
+
+## 8. 内存预算
+
+口径：`PROCESS_MEMORY_COUNTERS_EX2.PrivateWorkingSetSize`（与任务管理器“内存(专用工作集)”同源）。
+
+| 项 | 值 | 来源 |
+|---|---|---|
+| egui 0.37 完整探查程序（1143×797、5000 行、约 200 个汉字字形、含 2 MB 字体图集） | **43.7 MB** | 实测 2026-11-30 |
+| 同一进程的提交量 / 总工作集 | 60.4 / 88.7 MB | 实测，**不是**门禁口径 |
+| 曲库模型 5000 条 | +1.5 MB | 估算 |
+| 音频块 + 队列（约 460 ms） | +0.2 MB | 计算 |
+| 保存瞬态（tmp + 旧 + bak） | +4.5 MB | 估算 |
+| **稳态合计（900×600 目标）** | **待首次基线** | 门禁 50 MB |
+| **峰值** | 待测 | 门禁 80 MB |
+
+结论：50 MB 只剩约 6 MB 余量，属于**紧**而**可行**。若首次基线 > 50 MB，按以下顺序减：窗口回到 900×600 → 关闭 `accesskit` → 减少常驻字形 → 再考虑与用户重谈预算。估算不进入合计。
+
+## 9. 持久化
+
+### 9.1 文件
 
 ```
-music-rust.exe
-data/
-  library.json        曲库 + 收藏
-  library.json.bak    上一次成功写入的副本
-  state.json          队列 / 音量 / 窗口
-  music-rust.log      滚动日志，≤ 2 MB
+<data_dir>/library.json      LibraryFile
+<data_dir>/library.json.bak  上一次成功的副本
+<data_dir>/state.json        StateFile
+<data_dir>/state.json.bak
+<data_dir>/instance.json     单实例激活信息（非持久语义）
+<data_dir>/music-rust.log(.1)
 ```
 
-`library.json`（版本 1）：
-
-```json
+```jsonc
+// library.json —— version 1
 {
   "version": 1,
-  "folders": ["D:\\Music"],
-  "tracks": [
-    { "id": "d:\\music\\a.mp3", "path": "D:\\Music\\a.mp3",
-      "title": "晴天", "artist": "周杰伦", "album": "叶惠美",
-      "duration_ms": 269000, "missing": false }
-  ],
+  "folders": [{ "id": "d:\\music", "path": "D:\\Music", "unavailable": false }],
+  "tracks": [{
+    "id": "d:\\music\\a.mp3", "path": "D:\\Music\\a.mp3",
+    "title": "晴天", "artist": "周杰伦", "album": "叶惠美",
+    "duration_ms": 269000, "problem": null, "added_seq": 17
+  }],
   "favorites": ["d:\\music\\a.mp3"]
+}
+
+// state.json —— version 1
+{
+  "version": 1, "queue": ["d:\\music\\a.mp3"], "current": 0,
+  "repeat": "all", "shuffle": false, "volume": 72, "muted": false,
+  "position_ms": 0, "sort_key": "title", "sort_dir": "asc",
+  "window": { "x": 200, "y": 160, "w": 900, "h": 600, "dpi": 96 },
+  "maximized": false
 }
 ```
 
-`state.json`（版本 1）：
+序列化约定：`TrackId`/`FolderId` 用 `#[serde(transparent)]`；`Option` 为 `null` 而非缺字段；`RepeatMode` `#[serde(rename_all = "lowercase")]`；`sort_dir` 为 `"asc"|"desc"`。
 
-```json
-{ "version": 1, "queue": ["d:\\music\\a.mp3"], "current": 0,
-  "repeat": "all", "shuffle": false, "volume": 72,
-  "window": { "x": 200, "y": 160, "w": 900, "h": 600 } }
+### 9.2 原子写（逐字实现）
+
+```
+save(path, bytes):
+  1. 写 path.tmp：BufWriter → flush → File::sync_all() → drop
+  2. 若 path 存在：
+       ReplaceFileW(lpReplacedFileName = path,
+                    lpReplacementFileName = path.tmp,
+                    lpBackupFileName = path.bak,
+                    REPLACEFILE_IGNORE_MERGE_ERRORS, null, null)
+       （语义：tmp 成为新的 path，旧的 path 被移到 .bak；注意参数顺序，写成
+         ReplaceFileW(path, bak) 是错的——那会把 bak 当成新文件）
+  3. 若 path 不存在：
+       MoveFileExW(path.tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+  4. 错误 5/32（拒绝访问/共享冲突）→ 20/40/80 ms 退避重试 3 次；
+     仍失败 → 删除 tmp 并返回 RepoError::Write
+  5. 成功返回
 ```
 
-写入规则：先写 `*.tmp` → `fsync` → `rename` 覆盖 → 旧的转 `.bak`；启动解析失败时尝试 `.bak`，再失败则重命名坏文件为 `library.corrupt-<ts>.json` 并以空库启动，状态栏提示。退出、关闭窗口、切歌失败、收藏变更后 500 ms 内触发一次落盘。
+（`ReplaceFileW`/`MoveFileExW` 在 `music-platform` 的 `fs_atomic` 中，core 通过 `AtomicWriter` trait 注入，便于 100% 覆盖失败分支。）
 
-## 9. 单实例与窗口
+损坏恢复：`load` 解析失败 → 尝试 `.bak`；两者都失败 → 把坏文件重命名为 `library.corrupt-YYYYMMDD-HHMMSS.json`（只保留最近 3 个），以空库启动并提示。
 
-- 启动先 `CreateMutexW("Global\\music-rust-single")`；已存在则向窗口发 `WM_COPYDATA`/注册消息把已有实例提到前台，然后退出。
-- 窗口位置从 `state.json` 读；若坐标落在任何显示器之外（拔了副屏），居中到主屏。
-- 测试/CI 可被环境变量覆盖：`MUSIC_DATA_DIR`、`MUSIC_AUDIO=null`、`MUSIC_WINDOW_POS=-3000,0`、`MUSIC_NO_SINGLE_INSTANCE=1`。这些开关只影响装配，不影响业务逻辑。
+版本：`version > 1` → `RepoError::VersionUnsupported`，进入只读模式，不覆盖文件。
 
-## 10. 新增一种格式的步骤（验收“接口预留”是否成立）
+## 10. Windows 集成
 
-1. 在 `music-codec` 里实现 `AudioSource`（例如 `FlacSource`）。
-2. 在 `SourceFactory::extensions` 里加上 `"flac"`。
-3. `music-app` 装配处把新工厂注册进 `Vec<Box<dyn SourceFactory>>`。
-4. 加一组解码一致性测试（同一段音频 PCM 哈希）。
+### 10.1 启动顺序
 
-除此之外 `music-core`、`music-app` 的 UI 层、队列、收藏、持久化**一行不改**。这条路径会有一个专门的集成测试来证明：测试里注册一个假的 `FakeSource`（正弦波），验证“未知扩展名 → 不支持”和“注册后 → 可播”。
+```
+1. 解析 data_dir（T19），失败 → 只读模式
+2. 初始化日志
+3. 读 state.json → 读 MUSIC_WINDOW_POS（覆盖位置，物理像素）→ 归一化（P13.2）
+4. 单实例检查（T18）；已有实例 → 激活并退出
+5. 创建 viewport（with_position / with_inner_size，逻辑 pt = 物理 / scale）
+6. 首帧后异步加载 library.json（不阻塞首帧）
+7. 启动扫描（记住的文件夹）
+```
+
+### 10.2 窗口
+
+- 深色标题栏：`DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE=20, &1, 4)`；`WM_SETTINGCHANGE` 时重设。
+- 图标：`include_bytes!` 的 32×32 ICO。
+- `AppUserModelID`：`SetCurrentProcessExplicitAppUserModelID("music-rust")`，保证任务栏分组独立。
+- 位置自检：创建后 200 ms `GetWindowRect`，若矩形与任何显示器工作区无交集 → 回退 900×600 居中（`MUSIC_WINDOW_POS` 存在时改为按 env 覆盖后重新自检一次）。
+
+### 10.3 拖放
+
+`music-app/src/drop.rs`：
+
+```rust
+pub trait DropPort { fn drain(&mut self) -> Vec<PathBuf>; }
+pub struct EguiDrop<'a>(pub &'a egui::Context);
+impl DropPort for EguiDrop<'_> {
+    fn drain(&mut self) -> Vec<PathBuf> {
+        // egui 0.37: Vec<Arc<dyn DroppedFile>>，路径是方法而非字段
+        self.0.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect()
+        })
+    }
+}
+```
+
+规则：只保留 `is_dir()`；多个目录按序入队；已在库中的目录忽略并提示；非目录静默丢弃。
+
+### 10.4 单实例
+
+```
+互斥体：CreateMutexW("Local\\music-rust-" + sha1(data_dir)[..16])
+        已存在 → 读 data/instance.json → SetEvent(Local\music-rust-<hash>-activate)
+                并 PostMessageW(hwnd, WM_APP_ACTIVATE)（仅兼容回退）
+        读不到/超时 → 100 ms × 10 重试 → 仍失败则正常启动（不静默退出）
+第一实例：窗口创建后原子写 instance.json {pid, hwnd, started_at}；退出时删除
+启动等待命名事件的线程（E2E 模式不安装，避免自动化抢焦点）
+收到事件：SetForegroundWindow；失败则 FlashWindowEx(FLASHW_ALL, 3)
+CreateMutex 失败（非 ERROR_ALREADY_EXISTS）→ 记日志，按未启用单实例继续
+```
+
+### 10.5 测试与调试钩子（唯一允许的测试专用行为）
+
+| 环境变量 | 作用 |
+|---|---|
+| `MUSIC_DATA_DIR` | 覆盖数据目录（相对 → 相对 exe） |
+| `MUSIC_AUDIO=null` | 使用 `NullAudioSink`（不打开设备） |
+| `MUSIC_WINDOW_POS=x,y` | 物理像素覆盖窗口位置 |
+| `MUSIC_NO_SINGLE_INSTANCE=1` | 仅当 `MUSIC_DATA_DIR` 指向 tempdir 时生效 |
+| `MUSIC_E2E_DUMP=<path>` | 每 100 ms 原子写 `E2eSnapshot` |
+| `MUSIC_LOG=debug` | 日志级别 |
+
+`E2eSnapshot`：
+
+```rust
+#[derive(Serialize)]
+pub struct E2eSnapshot {
+    pub pid: u32,
+    pub state: PlaybackState,
+    pub position_ms: u64,
+    pub duration_ms: Option<u64>,
+    pub volume: u8,
+    pub muted: bool,
+    pub view: ViewKind,             // All | Favorites | Queue
+    pub row_count: usize,
+    pub rows: Vec<RowView>,         // 前 200 行
+    pub scan: ScanProgress,         // scanning, done, total, failed_folders
+    pub last_scan_ms: Option<u64>,  // 最近一次扫描的墙钟耗时
+    pub window_rect: [i32; 4],      // 物理像素 [left, top, right, bottom]
+    pub data_dir: String,
+    pub queue: Vec<TrackId>,
+    pub current: Option<usize>,
+    pub message: Option<String>,    // 状态栏当前文案，便于断言提示
+}
+```
+
+`RowView { title, artist, duration_text, missing, problem, favorite, selected }`。快照写入用与数据文件相同的原子写。`window_rect` 由 `GetWindowRect` 读回，E2E 断言 `right <= 0`（`AGENTS.md` 规则 1）。
+
+## 11. 新增一种格式
+
+1. `music-codec` 新增 `AudioSource` 实现 + `SourceFactory`。
+2. `music-app` 装配处注册（`Vec<Box<dyn SourceFactory>>`）。
+3. 加 PCM 一致性测试（同一段音频 → 相同 f32 前缀哈希）。
+4. `music-core`、`ui/`、队列、收藏、持久化零改动。
+
+集成测试用 `FakeSource`（正弦波）证明：未注册扩展名 → `UnsupportedFormat`；注册后 → 可播放、可 seek。

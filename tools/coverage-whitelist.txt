@@ -1,0 +1,22 @@
+# Positive coverage whitelist for tools/coverage.ps1.
+#
+# One path substring per line; blank lines and lines starting with '#' are ignored.
+# Matching: lcov SF: paths are normalized '\' -> '/' and compared case-insensitively,
+# so these entries use forward slashes and the crate-relative spelling.
+#
+# Every entry MUST have an lcov record and 100% line coverage. A missing record is a
+# failure on purpose: it catches a rename that would otherwise silently disable the gate.
+#
+# NEVER widen this list to make a red gate green. A new entry needs docs/testing.md
+# section 2 updated with the reason and a table-driven test list for the file.
+
+# model.rs is data-only (structs + derive); llvm-cov emits no executable
+# record for it, so it cannot be gated by lines. Contract is covered by the
+# exact-string goldens in crates/music-core/tests/contract.rs instead.
+crates/music-core/src/timeline.rs
+crates/music-core/src/volume.rs
+crates/music-core/src/library/mod.rs
+crates/music-core/src/queue/mod.rs
+crates/music-core/src/player/mod.rs
+crates/music-core/src/scan/mod.rs
+crates/music-core/src/repo/mod.rs

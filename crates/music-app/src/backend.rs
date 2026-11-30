@@ -1,0 +1,465 @@
+//! Production [`AppBackend`]: owns the library, mirrors the player snapshot and
+//! applies scan messages. Everything that is not UI lives here; the UI only
+//! sees the read-only trait from `app.rs` plus `App::e2e_snapshot`.
+//!
+//! Commands flow **out** through `MusicApp::take_commands`; the few operations
+//! the frozen `Command` enum cannot express (folder picker, favourites) arrive
+//! as [`HostRequest`]s on a channel so the host never needs a `&mut` handle to
+//! the backend.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use crossbeam_channel::{Receiver, Sender};
+use music_core::{
+    AudioEvent, FolderId, Library, LibraryFile, PlaybackEvent, PlayerState, Queue, RepeatMode,
+    RepoError, SaveRequest, ScanHandle, ScanId, ScanMsg, ScanProgress, Scanner, StateFile, TrackId,
+    TrackProblem, ViewKind, WindowState,
+};
+use tracing::{debug, warn};
+
+use crate::app::AppBackend;
+use crate::persist_thread::PersistHandle;
+use crate::scan_bridge::{Effect, ScanBridge};
+
+/// Operations the UI asks for that are not [`music_core::Command`]s.
+#[derive(Debug)]
+pub enum HostRequest {
+    /// User picked one or more folders in the OS dialog.
+    AddFolder(PathBuf),
+    RemoveFolder(FolderId),
+    RescanAll,
+    CleanMissing,
+    ToggleFavorite(TrackId),
+    /// UI-owned persistence fields, pushed whenever they change.
+    UiState {
+        sort_key: String,
+        sort_dir: String,
+        window: WindowState,
+        maximized: bool,
+        view: ViewKind,
+    },
+    /// Cancel scans, save both files synchronously, then ack.
+    Shutdown(Sender<()>),
+}
+
+/// Snapshot of UI-owned fields that live in `state.json`.
+#[derive(Clone, Debug)]
+struct UiSnapshot {
+    sort_key: String,
+    sort_dir: String,
+    window: WindowState,
+    maximized: bool,
+    /// Persisted for state.json even though the backend never reads it back.
+    #[allow(dead_code)]
+    view: ViewKind,
+}
+
+impl Default for UiSnapshot {
+    fn default() -> Self {
+        Self {
+            sort_key: "title".to_owned(),
+            sort_dir: "asc".to_owned(),
+            window: WindowState {
+                x: 0,
+                y: 0,
+                w: 900,
+                h: 600,
+                dpi: 96,
+            },
+            maximized: false,
+            view: ViewKind::All,
+        }
+    }
+}
+
+/// The real backend handed to [`crate::app::App`].
+pub struct LiveBackend {
+    library: Library,
+    queue: Queue,
+    player: PlayerState,
+    position: Arc<AtomicU64>,
+    bridge: ScanBridge,
+    scan_rx: Receiver<ScanMsg>,
+    scan_tx: Sender<ScanMsg>,
+    scanner: Arc<dyn Scanner>,
+    active: HashMap<FolderId, ScanHandle>,
+    events: Receiver<PlaybackEvent>,
+    persist: PersistHandle,
+    persist_errors: Receiver<RepoError>,
+    host_rx: Receiver<HostRequest>,
+    ui: UiSnapshot,
+    message: Option<String>,
+    /// Kept for diagnostics (E2E snapshots carry it from App instead).
+    #[allow(dead_code)]
+    data_dir: String,
+    #[allow(dead_code)]
+    player_state: Arc<RwLock<PlayerState>>,
+}
+
+/// Everything a caller needs to keep talking to a spawned backend.
+pub struct BackendChannels {
+    pub host_tx: Sender<HostRequest>,
+}
+
+impl LiveBackend {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        library: Library,
+        player: PlayerState,
+        player_state: Arc<RwLock<PlayerState>>,
+        position: Arc<AtomicU64>,
+        scanner: Arc<dyn Scanner>,
+        persist: PersistHandle,
+        persist_errors: Receiver<RepoError>,
+        events: Receiver<PlaybackEvent>,
+        data_dir: String,
+    ) -> (Self, BackendChannels) {
+        let (scan_tx, scan_rx_inner) = crossbeam_channel::bounded(512);
+        let (host_tx, host_rx) = crossbeam_channel::unbounded();
+        let queue = Queue::from_state(
+            player.queue.clone(),
+            player.current,
+            player.repeat,
+            player.shuffle,
+        );
+        let backend = Self {
+            library,
+            queue,
+            player,
+            position,
+            bridge: ScanBridge::new(),
+            scan_rx: scan_rx_inner,
+            scan_tx,
+            scanner,
+            active: HashMap::new(),
+            events,
+            persist,
+            persist_errors,
+            host_rx,
+            ui: UiSnapshot::default(),
+            message: None,
+            data_dir,
+            player_state,
+        };
+        (backend, BackendChannels { host_tx })
+    }
+
+    /// Start one scan session for every folder in the library. Called once at
+    /// startup, then again for `RescanAll` / when a folder is imported.
+    pub fn start_all_scans(&mut self) {
+        let folders = self.library.folders.clone();
+        for folder in folders {
+            self.start_scan(folder);
+        }
+    }
+
+    fn start_scan(&mut self, folder: music_core::Folder) {
+        let id = ScanId(self.bridge.current().map_or(1, |id| id.0 + 1));
+        let handle = self.scanner.start(id, &folder, self.scan_tx.clone());
+        self.bridge.begin(id);
+        self.active.insert(folder.id.clone(), handle);
+    }
+
+    fn cancel_scans(&mut self) {
+        for (_, handle) in self.active.drain() {
+            handle.cancel.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn save(&self, request: SaveRequest) {
+        self.refresh_persisted();
+        self.persist.request(request);
+    }
+
+    /// Copy the current library/state into the writer's shared buffer.
+    fn refresh_persisted(&self) {
+        let mut guard = self.persist.data().write().expect("persist lock");
+        guard.library = self.library.to_file();
+        guard.state = self.state_file();
+    }
+
+    fn state_file(&self) -> StateFile {
+        StateFile {
+            version: 1,
+            queue: self.queue.items().to_vec(),
+            current: self.queue.current_index(),
+            repeat: self.queue.repeat(),
+            shuffle: self.queue.shuffle(),
+            volume: self.player.volume,
+            muted: self.player.muted,
+            position_ms: 0,
+            sort_key: self.ui.sort_key.clone(),
+            sort_dir: self.ui.sort_dir.clone(),
+            window: self.ui.window,
+            maximized: self.ui.maximized,
+        }
+    }
+
+    fn handle_host(&mut self, request: HostRequest) {
+        match request {
+            HostRequest::AddFolder(path) => {
+                let outcome = self.library.add_folder(path);
+                if outcome != music_core::AddFolder::AlreadyPresent {
+                    self.save(SaveRequest::Library);
+                }
+                // Merging can touch a parent folder, so rescan them all: the
+                // user action is rare and correctness beats the saved walk.
+                self.start_all_scans();
+            }
+            HostRequest::RemoveFolder(id) => {
+                let removed = self.library.remove_folder(&id);
+                self.active.remove(&id);
+                if removed.is_empty() {
+                    debug!(folder = %id.0, "removed folder had no tracks");
+                }
+                self.save(SaveRequest::Both);
+            }
+            HostRequest::RescanAll => {
+                self.cancel_scans();
+                self.start_all_scans();
+            }
+            HostRequest::CleanMissing => {
+                let removed = self.library.clean_missing();
+                if !removed.is_empty() {
+                    self.save(SaveRequest::Both);
+                }
+            }
+            HostRequest::ToggleFavorite(id) => {
+                self.library.toggle_favorite(&id);
+                self.save(SaveRequest::Library);
+            }
+            HostRequest::UiState {
+                sort_key,
+                sort_dir,
+                window,
+                maximized,
+                view,
+            } => {
+                self.ui = UiSnapshot {
+                    sort_key,
+                    sort_dir,
+                    window,
+                    maximized,
+                    view,
+                };
+                self.save(SaveRequest::State);
+            }
+            HostRequest::Shutdown(ack) => {
+                self.cancel_scans();
+                self.refresh_persisted();
+                self.persist.request(SaveRequest::Both);
+                let _ = self.persist.flush();
+                let _ = ack.send(());
+            }
+        }
+    }
+
+    fn apply_scan(&mut self, msg: ScanMsg) {
+        let Some(effect) = self.bridge.on_msg(&mut self.library, msg) else {
+            return;
+        };
+        match effect {
+            Effect::Started | Effect::ScanFinished { .. } => {}
+            Effect::LibraryChanged => {
+                self.save(SaveRequest::Library);
+            }
+            Effect::FolderFailed { folder, error } => {
+                self.message = Some(format!("文件夹无法访问：{}（{error}）", folder.0));
+                warn!(folder = %folder.0, %error, "scan folder failed");
+            }
+        }
+    }
+
+    fn sync_player(&mut self, event: &PlaybackEvent) {
+        match event {
+            PlaybackEvent::QueueChanged { .. } | PlaybackEvent::TrackChanged { .. } => {
+                if let Ok(snapshot) = self.player_state.read() {
+                    self.player = snapshot.clone();
+                    self.queue = Queue::from_state(
+                        self.player.queue.clone(),
+                        self.player.current,
+                        self.player.repeat,
+                        self.player.shuffle,
+                    );
+                }
+            }
+            PlaybackEvent::TrackFailed { id, problem } => {
+                let name = self
+                    .library
+                    .track(id)
+                    .map(|track| {
+                        std::path::Path::new(&track.path)
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| track.title.clone())
+                    })
+                    .unwrap_or_else(|| id.0.clone());
+                if *problem == TrackProblem::DecodeFailed {
+                    self.library.set_problem(id, TrackProblem::DecodeFailed);
+                }
+                self.message = Some(format!("无法播放：{name}"));
+                self.save(SaveRequest::Library);
+            }
+            PlaybackEvent::Audio(AudioEvent::DeviceInvalidated) => {
+                self.message = Some("音频设备已断开".to_owned());
+            }
+            PlaybackEvent::Audio(AudioEvent::Underrun) => {
+                debug!("audio underrun");
+            }
+            PlaybackEvent::Audio(AudioEvent::DeviceChanged { sample_rate }) => {
+                debug!(sample_rate, "default audio device changed");
+            }
+            PlaybackEvent::Audio(AudioEvent::Closed) => {
+                self.message = Some("音频设备已关闭".to_owned());
+            }
+            PlaybackEvent::State(_) | PlaybackEvent::Position { .. } => {}
+        }
+    }
+
+    fn poll_persist_errors(&mut self) {
+        while let Ok(error) = self.persist_errors.try_recv() {
+            warn!(%error, "persist failed");
+            self.message = Some(format!("保存失败：{error}"));
+        }
+    }
+}
+
+impl AppBackend for LiveBackend {
+    fn library(&self) -> &Library {
+        &self.library
+    }
+
+    fn queue(&self) -> &Queue {
+        &self.queue
+    }
+
+    fn player(&self) -> &PlayerState {
+        &self.player
+    }
+
+    fn position(&self) -> Duration {
+        Duration::from_millis(self.position.load(Ordering::Relaxed))
+    }
+
+    fn scan_progress(&self) -> ScanProgress {
+        self.bridge.progress()
+    }
+
+    fn message(&self) -> Option<String> {
+        self.message.clone()
+    }
+
+    fn last_scan_ms(&self) -> Option<u64> {
+        self.bridge.last_scan_ms()
+    }
+
+    fn drain_events(&mut self) -> Vec<PlaybackEvent> {
+        let mut out = Vec::new();
+        while let Ok(event) = self.events.try_recv() {
+            self.sync_player(&event);
+            out.push(event);
+        }
+        self.poll_persist_errors();
+        self.poll_host();
+        out
+    }
+
+    fn drain_scan(&mut self) -> Vec<ScanMsg> {
+        // One batch is 200 rows; cap the work per frame (architecture §7).
+        // The messages are applied here; the UI only needs the resulting
+        // library/progress, which it reads through the other accessors.
+        for _ in 0..4 {
+            let Ok(msg) = self.scan_rx.try_recv() else {
+                break;
+            };
+            self.apply_scan(msg);
+        }
+        Vec::new()
+    }
+}
+
+impl LiveBackend {
+    fn poll_host(&mut self) {
+        while let Ok(request) = self.host_rx.try_recv() {
+            self.handle_host(request);
+        }
+    }
+}
+
+/// Build the `LibraryFile` the backend persists.
+pub fn library_file(library: &Library) -> LibraryFile {
+    library.to_file()
+}
+
+/// Convert a stored `StateFile` into the runtime [`PlayerState`] (position is
+/// forced to zero per decisions P16).
+pub fn player_from_state(state: &StateFile) -> PlayerState {
+    PlayerState {
+        queue: state.queue.clone(),
+        current: state.current,
+        repeat: state.repeat,
+        shuffle: state.shuffle,
+        volume: state.volume,
+        muted: state.muted,
+        position_ms: 0,
+    }
+}
+
+/// Convenience for the wiring: `RepeatMode` round-trip guard.
+pub fn repeat_of(state: &StateFile) -> RepeatMode {
+    state.repeat
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn player_from_state_zeroes_the_position() {
+        let state = StateFile {
+            version: 1,
+            queue: vec![TrackId("a".into())],
+            current: Some(0),
+            repeat: RepeatMode::All,
+            shuffle: true,
+            volume: 42,
+            muted: true,
+            position_ms: 123_456,
+            sort_key: "title".into(),
+            sort_dir: "asc".into(),
+            window: WindowState {
+                x: 1,
+                y: 2,
+                w: 900,
+                h: 600,
+                dpi: 96,
+            },
+            maximized: false,
+        };
+        let player = player_from_state(&state);
+        assert_eq!(player.position_ms, 0);
+        assert_eq!(player.volume, 42);
+        assert!(player.muted);
+        assert_eq!(repeat_of(&state), RepeatMode::All);
+    }
+
+    #[test]
+    fn ui_snapshot_defaults_match_the_window_spec() {
+        let ui = UiSnapshot::default();
+        assert_eq!(ui.window.w, 900);
+        assert_eq!(ui.window.h, 600);
+        assert_eq!(ui.view, ViewKind::All);
+    }
+
+    #[test]
+    fn library_file_round_trips() {
+        let library = Library::new();
+        let file = library_file(&library);
+        assert_eq!(file.version, 1);
+        assert!(file.tracks.is_empty());
+    }
+}

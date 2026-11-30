@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "queue": [
+    "d:\\music\\a.mp3"
+  ],
+  "current": 0,
+  "repeat": "all",
+  "shuffle": false,
+  "volume": 72,
+  "muted": false,
+  "position_ms": 0,
+  "sort_key": "title",
+  "sort_dir": "asc",
+  "window": {
+    "x": 200,
+    "y": 160,
+    "w": 900,
+    "h": 600,
+    "dpi": 96
+  },
+  "maximized": false
+}
