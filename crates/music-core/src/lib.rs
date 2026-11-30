@@ -11,6 +11,7 @@ pub mod error;
 pub mod library;
 pub mod message;
 pub mod model;
+pub mod null_sink;
 pub mod player;
 pub mod ports;
 pub mod queue;
@@ -29,6 +30,7 @@ pub use model::{
     AudioChunk, AudioEvent, Folder, FolderId, LibraryFile, PlaybackState, PlayerState, RepeatMode,
     SourceSpec, StateFile, Track, TrackId, TrackMeta, TrackProblem, WindowState,
 };
+pub use null_sink::NullSink;
 pub use player::PlayerCore;
 pub use ports::{
     AtomicWriter, AudioSink, AudioSource, ChunkStatus, Clock, DirWalker, LibraryRepo,

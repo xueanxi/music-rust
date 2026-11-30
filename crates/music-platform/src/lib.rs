@@ -7,6 +7,7 @@
 #![allow(unused_crate_dependencies)]
 #![allow(unsafe_code)]
 
+pub mod audio;
 pub mod dialog;
 pub mod font;
 pub mod fs_atomic;
@@ -16,6 +17,7 @@ pub mod window;
 
 mod util;
 
+pub use audio::{create_sink, AudioSinkKind, WasapiSink};
 pub use dialog::pick_folders;
 pub use font::{load_from as load_system_cjk_from, load_system_cjk, SystemFont, SYSTEM_CJK_FONT};
 pub use fs_atomic::{FailPolicy, Win32Writer};
