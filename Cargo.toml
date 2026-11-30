@@ -45,7 +45,9 @@ windows = { version = "0.62", features = [
     "Win32_Media_Audio",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
     "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
 ] }
 memmap2 = "0.9"
 

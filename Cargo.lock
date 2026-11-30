@@ -2039,6 +2039,9 @@ version = "0.1.0"
 dependencies = [
  "memmap2",
  "music-core",
+ "serde",
+ "serde_json",
+ "tempfile",
  "tracing",
  "windows",
 ]
