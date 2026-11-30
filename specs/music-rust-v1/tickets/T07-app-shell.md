@@ -9,7 +9,8 @@ blocks: T08
 
 ## 范围（`crates/music-app/src/`）
 
-- `app.rs`：`App` 持有 `Library`、`Queue`、`PlayerState`、`UiState`，每帧产出一个 `Vec<Command>`（`take_commands()`），由 T08 的接线取走。
+- `app.rs`：`App`（纯 UI，签名 `fn ui(&mut self, ui: &mut egui::Ui)`，不出现 eframe/Frame/HWND）持有 `UiState` 与 `Box<dyn AppBackend>`，每帧产出 `Vec<Command>`（`take_commands()`）；`EframeApp` 只做转发。接缝定义见 `architecture.md` §2.3。
+- T07 自带 `FakeBackend`（内存数据）以支持 kittest；T08 再实现真实 backend。
 - `ui/theme.rs`：颜色/字号/间距常量，全部来自 `ui.md` §2/§3。
 - `ui/sidebar.rs`、`ui/topbar.rs`（搜索 + 文件夹 popover + 添加按钮）、`ui/table.rs`（虚拟化表格、列头排序、行内 ♡、缺失/失败行样式）、`ui/transport.rs`（进度、播放控制、循环三态、随机、音量）、`ui/dialogs.rs`（确认框）、`ui/toast.rs`。
 - 空态、扫描中计数、提示条文案照 `ui.md` §4/§7。

@@ -129,6 +129,38 @@ targets = ["x86_64-pc-windows-msvc"]
 
 排除名单必须与 `testing.md` §2 的 `coverage-exclude.txt` 完全一致。
 
+### 2.3 App 与 UI 的接缝（决定 kittest 能不能用）
+
+```rust
+/// 纯 UI：不出现 eframe / Frame / HWND / 线程 / 文件 IO。
+pub struct App { /* UiState + Box<dyn AppBackend> */ }
+
+impl App {
+    pub fn new(backend: Box<dyn AppBackend>, initial: UiState) -> Self;
+    pub fn ui(&mut self, ui: &mut egui::Ui);
+    pub fn take_commands(&mut self) -> Vec<Command>;
+}
+
+/// 生产环境的 eframe 适配层，只有这一个类型实现 eframe::App。
+pub struct EframeApp { inner: App }
+impl eframe::App for EframeApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) { self.inner.ui(ui) }
+}
+
+/// UI 读取与写入的唯一通道；T08 用通道实现，T07 的测试用假实现。
+pub trait AppBackend: Send {
+    fn library(&self) -> &Library;
+    fn queue(&self) -> &Queue;
+    fn playback(&self) -> (&PlayerState, Duration);
+    fn scan_progress(&self) -> ScanProgress;
+    fn message(&self) -> Option<&str>;
+    fn dispatch(&mut self, cmd: Command);
+    fn poll_events(&mut self) -> Vec<PlaybackEvent>;
+}
+```
+
+约束：`App::ui` 的签名里不得出现 `eframe::Frame`、`&mut dyn Any` 或任何 OS 类型；kittest 直接构造 `App` 并逐帧调用 `ui`。`EframeApp` 只做转发与 `request_repaint` 节流。
+
 ## 3. 端口（ports.rs）
 
 ### 3.1 解码
