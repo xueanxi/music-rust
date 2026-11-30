@@ -12,6 +12,16 @@
 - 合并由控制器逐个 `git merge --no-ff` 到 `feat/v1`，合并后跑全量 `cargo test --workspace`。
 - 任何票不得修改 `docs/` 的契约内容；发现契约错误先在票里停下并上报。
 
+## 状态（v1 完成）
+
+T01–T09 全部合并到 `feat/v1`，`main` 只保留设计提交。完成时的数字：
+
+- `tools/verify.ps1 -Full` 绿：全局行覆盖率 91.5%，`music-core` 白名单 7 文件 100%
+- `tools/verify.ps1 -E2E` 4/4；窗口全程离屏，`GetForegroundWindow` 不变
+- `tools/verify.ps1 -Mem`：median 48.05 MB / peak 52.95 MB（5000 行，release）
+- `tools/perf.ps1`：冷启动 285 ms、扫描 574 ms、点击出声 24 ms、seek 65 ms、保存 10 ms
+- 已知人工项：MC-2/3/4/6/7（收藏跨重启、队列恢复、单文件缺失、真实窗口、副屏滚动帧率）
+
 ## 依赖图
 
 ```

@@ -146,11 +146,20 @@ impl Host {
     fn dispatch(&mut self) {
         let commands = self.app.take_commands();
         for command in commands {
-            if self.config.perf {
-                self.perf.on_command(&command, Instant::now());
-            }
-            if let Some(playback) = &self.playback {
-                let _ = playback.send(command.clone());
+            for routed in route(command) {
+                match routed {
+                    Routed::Playback(command) => {
+                        if self.config.perf {
+                            self.perf.on_command(&command, Instant::now());
+                        }
+                        if let Some(playback) = &self.playback {
+                            let _ = playback.send(command);
+                        }
+                    }
+                    Routed::Library(request) => {
+                        let _ = self.host_tx.send(request);
+                    }
+                }
             }
         }
         for request in self.app.take_requests() {
@@ -495,9 +504,81 @@ pub fn acquire_instance(config: &AppConfig, data_dir: &std::path::Path) -> Optio
     }
 }
 
+/// A [`Command`] is either executed by the playback thread or by the backend.
+///
+/// The `Command` enum is shared, but library mutations (`RemoveFolder`,
+/// `RescanAll`, ...) must never be posted to the playback channel: the playback
+/// thread does not own the library, and silently dropping them left the
+/// toolbar's "rescan"/"remove folder" buttons dead (found in T09 review).
+#[derive(Debug)]
+enum Routed {
+    Playback(Command),
+    Library(HostRequest),
+}
+
+fn route(command: Command) -> Vec<Routed> {
+    match command {
+        Command::ImportFolders(paths) => paths
+            .into_iter()
+            .map(|path| Routed::Library(HostRequest::AddFolder(path)))
+            .collect(),
+        Command::RemoveFolder(id) => vec![Routed::Library(HostRequest::RemoveFolder(id))],
+        Command::RescanAll => vec![Routed::Library(HostRequest::RescanAll)],
+        Command::CleanMissing => vec![Routed::Library(HostRequest::CleanMissing)],
+        other => vec![Routed::Playback(other)],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_commands_are_routed_to_the_backend_not_the_player() {
+        assert!(matches!(
+            route(Command::RescanAll).as_slice(),
+            [Routed::Library(HostRequest::RescanAll)]
+        ));
+        assert!(matches!(
+            route(Command::CleanMissing).as_slice(),
+            [Routed::Library(HostRequest::CleanMissing)]
+        ));
+
+        let folder = music_core::FolderId(r"c:\music".to_owned());
+        match route(Command::RemoveFolder(folder.clone())).as_slice() {
+            [Routed::Library(HostRequest::RemoveFolder(got))] => assert_eq!(got, &folder),
+            other => panic!("wrong route: {other:?}"),
+        }
+
+        match route(Command::ImportFolders(vec![
+            std::path::PathBuf::from("C:/a"),
+            std::path::PathBuf::from("C:/b"),
+        ]))
+        .as_slice()
+        {
+            [Routed::Library(HostRequest::AddFolder(a)), Routed::Library(HostRequest::AddFolder(b))] =>
+            {
+                assert_eq!(a, &std::path::PathBuf::from("C:/a"));
+                assert_eq!(b, &std::path::PathBuf::from("C:/b"));
+            }
+            other => panic!("wrong route: {other:?}"),
+        }
+
+        assert!(
+            matches!(
+                route(Command::Play).as_slice(),
+                [Routed::Playback(Command::Play)]
+            ),
+            "playback commands still reach the playback thread"
+        );
+        assert!(
+            matches!(
+                route(Command::Shutdown).as_slice(),
+                [Routed::Playback(Command::Shutdown)]
+            ),
+            "shutdown belongs to the playback thread"
+        );
+    }
 
     #[test]
     fn dropped_files_are_filtered_to_directories() {
