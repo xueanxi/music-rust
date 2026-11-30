@@ -1,3 +1,21 @@
 //! music-rust application: egui shell, wiring and platform glue.
+//!
+//! The backend half of the wiring (T08a) lives in [`config`],
+//! [`transport_real`], [`playback_thread`], [`persist_thread`] and
+//! [`scan_bridge`]. None of these modules may import egui/eframe; the UI shell
+//! (T07/T08b) consumes them through [`playback_thread::PlaybackHandle`] and
+//! [`persist_thread::PersistHandle`].
 #![allow(unused_crate_dependencies)]
 #![deny(unsafe_code)]
+
+pub mod config;
+pub mod persist_thread;
+pub mod playback_thread;
+pub mod scan_bridge;
+pub mod transport_real;
+
+pub use config::AppConfig;
+pub use persist_thread::PersistHandle;
+pub use playback_thread::PlaybackHandle;
+pub use scan_bridge::ScanBridge;
+pub use transport_real::RealTransport;
