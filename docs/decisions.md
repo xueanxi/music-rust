@@ -98,7 +98,7 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | **T8** | 字体：运行时用 `memmap2` 映射 `C:\Windows\Fonts\msyh.ttc`，经 `FontData::from_blob(Arc<Mmap>, 0)` 零拷贝注册（实测私有内存增量 0.0 MB，图集 16384×32 ≈ 2 MB）；缺失时回退 egui 默认字体并告警（中文会方框）。**不打包第三方字体**（授权与体积都不划算） |
 | **T9** | 持久化拆两个 repo：`LibraryRepo`（变更驱动，防抖 500 ms）与 `StateRepo`（退出/切歌/暂停，节流 2 s）；由独立 persist 线程写 |
 | **T10** | 扫描：`ScanSession` + `ScanId` + 按文件夹差集；同一时刻仅一个会话，新请求取消旧的；`Finished{ok:false}` 不参与差集 |
-| **T11** | 坏文件一律入库一行：ID3 坏 → `MetaUnreadable`；首帧解不出 → `DecodeFailed`；duration 未知 → `None` 显示 `--:--`；双击非 `None` 的 problem 行不播放并提示 |
+| **T11** | 坏文件一律入库一行：ID3 坏 → `MetaUnreadable`；解码头/帧报错 → `DecodeFailed`；duration 未知 → `None` 显示 `--:--`；双击非 `None` 的 problem 行不播放并提示。**截断文件不算失败**：symphonia 对截断的末帧返回干净 EOS（实测），按“能播多少播多少”处理；不要用“解码包数少于参考值”去猜截断 |
 | **T12** | 测试注入：`NullAudioSink`、`FakeClock`、`FakeWalker`、`FakeMetadataReader`、`MemoryRepo` |
 | **T13** | 二进制 `#![windows_subsystem = "windows"]`，从第一次提交起 |
 | **T14** | 日志：`tracing` + `tracing-appender`，`music-rust.log` / `.log.1` 各 2 MB；默认 `warn`，`MUSIC_LOG=debug` 打开 |

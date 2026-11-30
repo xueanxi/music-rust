@@ -56,20 +56,25 @@ tests/fixtures/
 
 ### 3.3 预期表（E1 的唯一依据）
 
-| 文件 | title | artist | 时长 | problem | 可播放 |
+夹具全部由 `raw/test2.mp3` 截取 20 个 MPEG 帧生成，**时长约 0.52 s（界面显示 `0:00`）**；需要长音频的用例（seek、进度）直接用 `raw/test2.mp3`，不要用夹具。
+
+| 文件 | title | artist | problem | 可播放 | 用途 |
 |---|---|---|---|---|---|
-| 01-qingtian.mp3 | 晴天 | 周杰伦 | 0:32 | — | 是 |
-| 02-yekong.mp3 | 夜空中最亮的星 | 逃跑计划 | 0:32 | — | 是 |
-| 03-daoxiang.mp3 | 稻香 | 周杰伦 | 0:32 | — | 是 |
-| 04-pingfan.mp3 | 平凡之路 | 朴树 | 0:32 | — | 是 |
-| 05-qifengle.mp3 | 起风了 | 买辣椒也用券 | 0:32 | — | 是 |
-| 06-guangnian.mp3 | 光年之外 | 邓紫棋 | 0:32 | — | 是 |
-| 07-hello.mp3 | Hello, World | Various | 0:32 | — | 是 |
-| 08-yequ.mp3 | 夜曲 | 周杰伦 | 0:32 | — | 是 |
-| 09-long-title.mp3 | （40 个汉字的标题） | 测试艺术家 | 0:32 | — | 是 |
-| 10-noid3.mp3 | 10-noid3 | 未知艺术家 | 0:32 | — | 是 |
-| 11-truncated.mp3 | 11-truncated | 未知艺术家 | —:— | DecodeFailed | 否 |
-| 12-bad-id3.mp3 | 12-bad-id3 | 未知艺术家 | 0:32 | MetaUnreadable | 是（T17 跳过标签） |
+| 01-qingtian.mp3 | 晴天 | 周杰伦 | — | 是 | 常规行 |
+| 02-yekong.mp3 | 夜空中最亮的星 | 逃跑计划 | — | 是 | 常规行 |
+| 03-daoxiang.mp3 | 稻香 | 周杰伦 | — | 是 | E2 播放目标 |
+| 04-pingfan.mp3 | 平凡之路 | 朴树 | — | 是 | 常规行 |
+| 05-qifengle.mp3 | 起风了 | 买辣椒也用券 | — | 是 | 常规行 |
+| 06-guangnian.mp3 | 光年之外 | 邓紫棋 | — | 是 | 常规行 |
+| 07-hello.mp3 | Hello, World | Various | — | 是 | 英文名 |
+| 08-yequ.mp3 | 夜曲 | 周杰伦 | — | 是 | 常规行 |
+| 09-long-title.mp3 | （40 个汉字标题） | 测试艺术家 | — | 是 | 省略号/行高 |
+| 10-noid3.mp3 | 10-noid3 | 未知艺术家 | — | 是 | 无标签回退文件名 |
+| 11-truncated.mp3 | 11-truncated | 未知艺术家 | — | 是（提前结束） | 截断映射为干净 EOS，**不可**据此判失败 |
+| 12-bad-id3.mp3 | 12-bad-id3 | 未知艺术家 | MetaUnreadable | 是（T17 跳标签） | 坏标签仍可播 |
+| 13-garbage.mp3 | 13-garbage | 未知艺术家 | DecodeFailed | 否 | 自动跳下一首 |
+
+E1 断言 `row_count == 13`，逐行比对 title/artist/problem，**不比对时长**（0.52 s 的显示值随格式化实现而变）。
 
 所有用例先 `copy_dir` 到 `tempfile::tempdir()`，**绝不修改 `tests/fixtures`**（E5 删文件只删副本）。
 
