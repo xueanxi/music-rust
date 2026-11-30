@@ -92,6 +92,18 @@ mod tests {
         assert!(sink.submit(chunk()).expect("submit after flush").is_none());
         assert!(sink.poll_event().is_none());
 
+        // pause/resume through the trait object (dynamic dispatch).
+        sink.pause();
+        let paused = sink.position();
+        sleep(Duration::from_millis(30));
+        assert_eq!(sink.position(), paused, "pause freezes through the trait");
+        sink.resume();
+        sleep(Duration::from_millis(30));
+        assert!(
+            sink.position() > paused,
+            "resume advances through the trait"
+        );
+
         sink.stop();
         let stopped = sink.position();
         sleep(Duration::from_millis(20));

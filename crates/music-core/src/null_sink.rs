@@ -42,23 +42,6 @@ impl NullSink {
         }
     }
 
-    /// Freezes the position. The playout clock does not advance until
-    /// [`NullSink::resume`].
-    pub fn pause(&mut self) {
-        if self.started && !self.paused {
-            self.elapsed = self.running_position();
-            self.paused = true;
-        }
-    }
-
-    /// Continues from the frozen position.
-    pub fn resume(&mut self) {
-        if self.started && self.paused {
-            self.anchor = self.clock.now();
-            self.paused = false;
-        }
-    }
-
     /// Last gain passed to [`AudioSink::set_gain`].
     pub fn gain(&self) -> f32 {
         self.gain
@@ -85,6 +68,23 @@ impl NullSink {
 }
 
 impl AudioSink for NullSink {
+    /// Freezes the position. The playout clock does not advance until
+    /// [`AudioSink::resume`].
+    fn pause(&mut self) {
+        if self.started && !self.paused {
+            self.elapsed = self.running_position();
+            self.paused = true;
+        }
+    }
+
+    /// Continues from the frozen position.
+    fn resume(&mut self) {
+        if self.started && self.paused {
+            self.anchor = self.clock.now();
+            self.paused = false;
+        }
+    }
+
     fn start(&mut self, _spec: SourceSpec) -> Result<(), AudioError> {
         self.queue.clear();
         self.started = true;

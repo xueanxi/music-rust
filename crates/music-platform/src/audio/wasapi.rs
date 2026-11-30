@@ -313,46 +313,6 @@ impl WasapiSink {
         self.shared.lock_queue().underruns
     }
 
-    /// `Stop` on the endpoint, freezing the position. Resume with
-    /// [`WasapiSink::resume`].
-    pub fn pause(&mut self) {
-        if ensure_com().is_err() {
-            return;
-        }
-        let mut anchor = self.lock_anchor();
-        if !anchor.started || !anchor.running {
-            return;
-        }
-        let frozen = self.position_locked(&anchor);
-        let _stream = self.shared.lock_stream();
-        unsafe { self.client.0.Stop() }.ok();
-        anchor.frozen = Some(frozen);
-        anchor.running = false;
-        self.shared.running.store(false, Ordering::SeqCst);
-    }
-
-    /// `Start` after a [`WasapiSink::pause`], continuing from the frozen
-    /// position.
-    pub fn resume(&mut self) {
-        if ensure_com().is_err() {
-            return;
-        }
-        let mut anchor = self.lock_anchor();
-        if !anchor.started || anchor.running {
-            return;
-        }
-        let base = self.clock_frames().unwrap_or(anchor.clock_base);
-        let _stream = self.shared.lock_stream();
-        if unsafe { self.client.0.Start() }.is_err() {
-            return;
-        }
-        anchor.track_base = anchor.frozen.unwrap_or(anchor.track_base);
-        anchor.clock_base = base;
-        anchor.frozen = None;
-        anchor.running = true;
-        self.shared.running.store(true, Ordering::SeqCst);
-    }
-
     /// Discards queued audio and re-anchors the clock to `to` without rebuilding
     /// the endpoint.
     pub fn seek(&mut self, to: Duration) -> Result<(), AudioError> {
@@ -437,7 +397,46 @@ impl WasapiSink {
     }
 }
 
+/// `stop` is a reversible endpoint stop: buffered audio is dropped and
+/// `position` freezes, but the endpoint and render thread stay alive so
+/// `resume` is cheap. `Drop` performs the final shutdown and joins the thread.
 impl AudioSink for WasapiSink {
+    fn pause(&mut self) {
+        if ensure_com().is_err() {
+            return;
+        }
+        let mut anchor = self.lock_anchor();
+        if !anchor.started || !anchor.running {
+            return;
+        }
+        let frozen = self.position_locked(&anchor);
+        let _stream = self.shared.lock_stream();
+        unsafe { self.client.0.Stop() }.ok();
+        anchor.frozen = Some(frozen);
+        anchor.running = false;
+        self.shared.running.store(false, Ordering::SeqCst);
+    }
+
+    fn resume(&mut self) {
+        if ensure_com().is_err() {
+            return;
+        }
+        let mut anchor = self.lock_anchor();
+        if !anchor.started || anchor.running {
+            return;
+        }
+        let base = self.clock_frames().unwrap_or(anchor.clock_base);
+        let _stream = self.shared.lock_stream();
+        if unsafe { self.client.0.Start() }.is_err() {
+            return;
+        }
+        anchor.track_base = anchor.frozen.unwrap_or(anchor.track_base);
+        anchor.clock_base = base;
+        anchor.frozen = None;
+        anchor.running = true;
+        self.shared.running.store(true, Ordering::SeqCst);
+    }
+
     fn start(&mut self, spec: SourceSpec) -> Result<(), AudioError> {
         ensure_com()?;
         self.check_alive()?;
