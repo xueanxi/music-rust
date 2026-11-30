@@ -12,12 +12,12 @@
 - 合并由控制器逐个 `git merge --no-ff` 到 `feat/v1`，合并后跑全量 `cargo test --workspace`。
 - 任何票不得修改 `docs/` 的契约内容；发现契约错误先在票里停下并上报。
 
-## 状态（v1 完成，v1.1 增加 WAV）
+## 状态（v1 完成，v1.1 增加 WAV/WMA）
 
-T01–T09 全部合并到 `feat/v1`；T10（WAV）为交付后的增量票。完成时的数字：
+T01–T09 全部合并到 `feat/v1`；T10（WAV）、T11（WMA）为交付后的增量票。完成时的数字：
 
 - `tools/verify.ps1 -Full` 绿：全局行覆盖率 ≥ 91%，`music-core` 白名单 7 文件 100%
-- `tools/verify.ps1 -E2E` 5/5；窗口全程离屏，`GetForegroundWindow` 不变
+- `tools/verify.ps1 -E2E` 6/6；窗口全程离屏，`GetForegroundWindow` 不变
 - `tools/verify.ps1 -Mem`：median 48.05 MB / peak 52.95 MB（5000 行，release）
 - `tools/perf.ps1`：冷启动 286 ms、扫描 547 ms、点击出声 60 ms、seek 32 ms、保存 11 ms
 - 已知人工项：MC-2/3/4/6/7（收藏跨重启、队列恢复、单文件缺失、真实窗口、副屏滚动帧率）
@@ -53,6 +53,7 @@ T07 依赖 T02 + T06b；T08 依赖 T03/T04/T05/T06a/T06b/T07；T09 依赖 T08。
 | T08 | 接线：线程、持久化、拖放、E2E 快照 | T03,T04,T05,T06a,T06b,T07 | music-app |
 | T09 | 夹具、kittest、E2E、覆盖率与内存门禁 | T08 | tests/tools |
 | T10 | WAV 格式：解码/元数据/扫描/门禁（v1.1） | T09 | music-codec, music-app, music-core |
+| T11 | WMA 格式：Media Foundation 解码 + ASF 元数据（v1.1） | T09 | music-platform, music-codec, music-app |
 
 ## 并行波次
 

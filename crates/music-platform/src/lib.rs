@@ -15,6 +15,8 @@ pub mod monitor;
 pub mod single_instance;
 pub mod window;
 
+pub mod wma;
+
 mod util;
 
 pub use audio::{create_sink, AudioSinkKind, WasapiSink};
@@ -34,3 +36,4 @@ pub use window::{
     rect_touches_any_work_area, restore_rect, set_app_user_model_id, show_no_activate, window_dpi,
     window_rect, window_rect_raw, window_scale,
 };
+pub use wma::{WmaFactory, WmaSource};

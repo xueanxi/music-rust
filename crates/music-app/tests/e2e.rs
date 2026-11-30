@@ -339,6 +339,52 @@ fn wav_files_scan_play_and_persist_their_duration() {
 }
 
 #[test]
+fn wma_files_scan_play_and_persist_their_duration() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dir = temp.path().join("wmalib");
+    let lib = dir.join("lib");
+    fs::create_dir_all(&lib).expect("lib");
+    fs::create_dir_all(dir.join("data")).expect("data");
+    fs::copy(
+        repo_root().join("tests/fixtures/wma/tone.wma"),
+        lib.join("tone.wma"),
+    )
+    .expect("copy wma fixture");
+    fs::write(
+        dir.join("data/library.json"),
+        library_json(&[lib.to_string_lossy().as_ref()]),
+    )
+    .expect("library");
+
+    let mut app = spawn_with(&dir, &[("MUSIC_E2E_AUTOPLAY", "1")]);
+    let snapshot = app.wait_for("wma scan + play", |snapshot| {
+        snapshot.row_count == 1
+            && snapshot.state == music_core::PlaybackState::Playing
+            && snapshot.position_ms > 200
+            && snapshot.current == Some(0)
+    });
+    assert_eq!(snapshot.queue.len(), 1);
+    assert_eq!(snapshot.rows[0].title, "tone");
+    assert_eq!(snapshot.rows[0].duration_text, "0:03");
+    let duration = snapshot.duration_ms.expect("duration");
+    assert!(
+        (2_900..=3_200).contains(&duration),
+        "wma duration was {duration} ms"
+    );
+    assert!(snapshot.window_rect[2] <= 0, "window on a visible monitor");
+
+    let status = app.close();
+    assert!(status.success(), "exit status {status}");
+    let library: music_core::LibraryFile =
+        serde_json::from_slice(&fs::read(dir.join("data/library.json")).expect("library"))
+            .expect("json");
+    assert_eq!(library.tracks.len(), 1);
+    assert!(library.tracks[0].problem.is_none());
+    let persisted = library.tracks[0].duration_ms.expect("persisted duration");
+    assert!((2_900..=3_200).contains(&persisted), "{persisted} ms");
+}
+
+#[test]
 fn second_instance_exits_and_leaves_the_first_running() {
     let (_temp, dir) = seeded("single");
     let mut first = spawn(&dir);

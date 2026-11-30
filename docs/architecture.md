@@ -9,8 +9,8 @@
 
 ```
 music-core        纯逻辑，无 OS、无 UI
-music-codec       symphonia 解码（MP3/WAV）+ id3 / RIFF INFO 标签
-music-platform    WASAPI、Win32 窗口/单实例/字体/文件对话框
+music-codec       symphonia 解码（MP3/WAV）+ ASF 元数据（WMA）+ id3 / RIFF INFO 标签
+music-platform    WASAPI、Media Foundation（WMA）、Win32 窗口/单实例/字体/文件对话框
 music-app         egui 界面 + 装配 + 线程驱动（bin: music-rust）
 ```
 
@@ -695,14 +695,17 @@ pub struct E2eSnapshot {
 
 ## 11. 新增一种格式
 
-v1 内置 MP3（`mp3.rs`）与 WAV（`wav.rs`）。两者共用
-`music-codec/src/symphonia_source.rs`：probe → 解码包 → 交错 f32 → 精确 seek 只写一遍，
-格式模块只负责扩展名门禁、probe hint 和容器特有的元数据。
+v1 内置 MP3（`mp3.rs`）、WAV（`wav.rs`）与 WMA（`music-platform/wma.rs`）。
+MP3/WAV 共用 `music-codec/src/symphonia_source.rs`：probe → 解码包 → 交错 f32 → 精确
+seek 只写一遍，格式模块只负责扩展名门禁、probe hint 和容器特有的元数据。WMA 因为
+symphonia 没有解码器，改由 Media Foundation 输出 16-bit PCM，再在 `WmaSource` 里转 f32；
+元数据仍在 codec 的 `asf.rs`，扫描线程不需要 COM。
 
 1. `music-codec` 新增 `SourceFactory`；symphonia 支持的容器直接
    `SymphoniaSource::open(path, "<ext>", false)`，不支持的自己实现 `AudioSource`。
 2. 元数据：实现 `MetadataReader`，并在 `AudioTags` 里加一个分派分支；无标签返回
-   `NoTag`，有时长就返回 `TrackMeta.duration`。
+   `NoTag`，有时长就返回 `TrackMeta.duration`。平台解码器（如 WMA 的 Media Foundation）
+   放在 `music-platform`，元数据仍放 `music-codec`，避免扫描线程被 COM 绑架。
 3. `music-app/src/wiring.rs` 的 `factories` 列表注册；`extensions` 自动从各工厂汇总，
    同时下发给 `FsWalker` 与 `ThreadedScanner`，所以扫描不必再改。
 4. 测试：容器解析/时长/seek/截断 + 扫描注册 + 一条进程级 E2E（扫描→播放→时长落盘）。

@@ -23,6 +23,7 @@ use music_core::ports::MetadataReader;
 pub struct AudioTags {
     id3: Id3Reader,
     wav: crate::wav::WavReader,
+    asf: crate::asf::AsfReader,
 }
 
 impl AudioTags {
@@ -30,28 +31,33 @@ impl AudioTags {
         Self {
             id3: Id3Reader,
             wav: crate::wav::WavReader,
+            asf: crate::asf::AsfReader,
         }
     }
 
-    fn is_wav(path: &Path) -> bool {
+    fn extension_is(path: &Path, expected: &str) -> bool {
         path.extension()
             .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("wav"))
+            .is_some_and(|extension| extension.eq_ignore_ascii_case(expected))
     }
 }
 
 impl MetadataReader for AudioTags {
     fn duration(&self, path: &Path) -> Option<std::time::Duration> {
-        if Self::is_wav(path) {
+        if Self::extension_is(path, "wav") {
             self.wav.duration(path)
+        } else if Self::extension_is(path, "wma") {
+            self.asf.duration(path)
         } else {
             self.id3.duration(path)
         }
     }
 
     fn read(&self, path: &Path) -> Result<TrackMeta, MetaError> {
-        if Self::is_wav(path) {
+        if Self::extension_is(path, "wav") {
             self.wav.read(path)
+        } else if Self::extension_is(path, "wma") {
+            self.asf.read(path)
         } else {
             self.id3.read(path)
         }

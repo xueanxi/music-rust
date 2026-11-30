@@ -13,7 +13,7 @@ use music_core::{
     Library, LibraryRepo, PlayerCore, PlayerState, SourceFactory, StateFile, StateRepo,
     ThreadedScanner, ViewKind, WindowState,
 };
-use music_platform::{create_sink, Win32Writer};
+use music_platform::{create_sink, Win32Writer, WmaFactory};
 use tracing::{info, warn};
 
 use crate::app::{App, SortDir, SortKey, UiState};
@@ -101,8 +101,11 @@ pub fn build(config: &AppConfig) -> Built {
 
     // One list drives decoding and scanning: registering a factory here is all a new
     // container needs (the player, scanner and UI stay format-agnostic).
-    let factories: Vec<Box<dyn SourceFactory>> =
-        vec![Box::new(Mp3Factory::new()), Box::new(WavFactory::new())];
+    let factories: Vec<Box<dyn SourceFactory>> = vec![
+        Box::new(Mp3Factory::new()),
+        Box::new(WavFactory::new()),
+        Box::new(WmaFactory::new()),
+    ];
     let extensions: Vec<&str> = factories
         .iter()
         .flat_map(|factory| factory.extensions().iter().copied())

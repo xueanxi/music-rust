@@ -52,7 +52,7 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | 交付 | 单 exe 绿色版；不写注册表、不装服务、无安装包 |
 | 内存 | Release 下**专用工作集**：稳态 ≤ 50 MB，峰值 ≤ 80 MB；测法见 `testing.md` §6 |
 | 曲库 | 目标 1000–5000 首；**v1 承诺到 20 000 首**，超过建议换 SQLite（`Repository` 已留口） |
-| 格式 | v1 支持 MP3、WAV；解码器经 trait 可插拔 |
+| 格式 | v1 支持 MP3、WAV、WMA；解码器经 trait 可插拔 |
 | 覆盖率 | workspace 全局 region ≥ 90%；白名单文件 100%（逐文件、表驱动用例） |
 | E2E | 五条主路径见 `testing.md` §5 |
 
@@ -91,7 +91,7 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | **T1** | 4 个 crate：`music-core` / `music-codec` / `music-platform` / `music-app`；根为 virtual workspace，版本集中在 `[workspace.dependencies]` |
 | **T2** | UI：`eframe 0.37` + `glow`；表格虚拟化用 `egui_extras::TableBuilder`（若探查否决则 `ScrollArea::show_rows`）；`accesskit` 开启 |
 | **T3** | 解码：`symphonia 0.6.1`，`default-features = false, features = ["mp3","wav","pcm","id3v2","id3v1"]`；仅用于播放，不用于建库 |
-| **T4** | 元数据：MP3 用 `id3 1.17`（失败隔离好，`NoTag` 与损坏可区分）；WAV 用自带的 RIFF 读取器（`fmt `/`data` 算时长，`LIST/INFO` 的 INAM/IART/IPRD 作标签）；标签缺失回退文件名 |
+| **T4** | 元数据：MP3 用 `id3 1.17`（失败隔离好，`NoTag` 与损坏可区分）；WAV 用自带的 RIFF 读取器（`fmt `/`data` 算时长，`LIST/INFO` 的 INAM/IART/IPRD 作标签）；WMA 用 ASF 头（play duration − preroll、Content Description / WM/AlbumTitle）；标签缺失回退文件名 |
 | **T5** | 输出：WASAPI 共享模式，`AUTOCONVERTPCM \| SRC_DEFAULT_QUALITY \| EVENTCALLBACK`；源格式固定 44.1k/2ch/f32；`IAudioClient::Initialize(SHARED, …, 0 periodicity)` |
 | **T6** | 缓冲：`crossbeam_channel::bounded(10)`，每块 2048 帧（约 46 ms，合计约 460 ms）；解码端 `send_timeout(50ms)` 轮询取消 |
 | **T7** | 线程：UI / 扫描 / 播放（含解码）/ 输出（sink 内部）/ 持久化，共 5 条；关停协议见 `architecture.md` §7 |
@@ -109,6 +109,7 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | **T19** | 数据目录：`MUSIC_DATA_DIR`（相对 → 相对 exe 目录）→ `<exe>\data` → `%LOCALAPPDATA%\music-rust\data`，第一个可写者胜出；全失败 → 只读模式（可播放、不保存，状态栏常驻提示） |
 | **T20** | 覆盖率：workspace 全量 `cargo llvm-cov --workspace --all-targets`；测试代码放 `src/**/tests.rs` 并由文件名正则排除，避免自我覆盖；排除表见 `testing.md` §2 |
 | **T21** | UI 测试用 `egui_kittest` 的交互与无障碍查询，**不用图像快照**（快照渲染器需要 `wgpu` feature，实测会 panic，且带来 260 MB 级内存与跨机器不确定）；视觉检查靠真实进程离屏 `PrintWindow` 截图人工审阅 |
+| **T23** | WMA：解码走 Windows Media Foundation `IMFSourceReader`（`wav`/`pcm` 不引入第三方库），输出 16-bit PCM 后转 f32；ASF 头由 `music-codec/src/asf.rs` 解析，扫描不碰 COM；`MFStartup` 进程一次、SourceReader 只在播放线程（MTA）创建；seek 后按首包时间戳丢弃到目标位置；`music-platform/src/wma.rs` 属桌面 glue，排除覆盖率统计，由 5 个解码测试 + WMA E2E 覆盖 |
 | **T22** | WAV：解码复用 `SymphoniaSource`（`wav`+`pcm` feature），只换 probe hint；时长读 `data` 大小与 `byte_rate`，不解码；扫描扩展名由 `SourceFactory::extensions` 汇总后注入 `FsWalker`/`ThreadedScanner`，`music-core` 不出现任何格式名 |
 
 
@@ -179,5 +180,6 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | 扫描期 UI 卡顿 | 每批 200 条 + 每帧最多消费一批 |
 | JSON 写坏 | ReplaceFileW 备份 + `.bak` 回退 + 坏文件归档（保留 3 个） |
 | 双进程写库 | `Local\` 互斥体 + `instance.json` 激活 |
+| WMA 依赖系统 Media Foundation（Windows N 版需媒体功能包） | 缺失时 `WmaSource` 返回不支持格式，MP3/WAV 不受影响；不打包第三方解码器 |
 | WAV `LIST/INFO` 编码不统一 | 按 UTF-8 lossy 读取；乱码只影响标题/艺术家，不影响播放与时长；MP3 ID3 走 `id3` 编码处理，不受影响 |
 | 覆盖率被 `#[cfg(test)]` 刷分 | 测试代码移出 `src`；`--ignore-filename-regex` 只排 `tests/` 与生成代码 |

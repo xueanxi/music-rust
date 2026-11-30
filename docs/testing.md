@@ -30,7 +30,7 @@ cargo llvm-cov report --json --summary-only > target/coverage.json
 - 白名单：`timeline.rs`、`volume.rs`、`library/mod.rs`、`queue/mod.rs`、`player/mod.rs`、`scan/mod.rs`、`repo/mod.rs`。每个文件配表驱动用例清单（用例名 ↔ 分支）。
 - `model.rs` **不在**白名单：它只有结构体与 derive，llvm-cov 不产生可执行行记录（首次门禁实测 `MISSING`）；其契约由 `tests/contract.rs` 的精确字符串 golden 保证。
 - 不白名单：`ports.rs`（只有签名）、`model.rs`/`error.rs`（只有 derive）、`ui/*.rs`（渲染代码行数虚高，靠 kittest 交互覆盖）。
-- `tools/coverage-exclude.txt` 只允许：`music-app/src/{main,wiring,playback_thread,persist_thread}.rs`、`music-platform/src/{window,single_instance,dialog,font}.rs`、`music-platform/src/audio/wasapi.rs`、`music-core/src/test_support.rs`；前一组由桌面会话的 E2E 与手动 MC-5 覆盖，`test_support.rs` 只在 `test-support` feature 下编译、本身就是测试代码。它们都不计入全局数字，但仍会被 `cargo llvm-cov` 统计在 lcov 里；脚本按后缀匹配扣除并打印 `excluded from global`。
+- `tools/coverage-exclude.txt` 只允许：`music-app/src/{main,wiring,playback_thread,persist_thread}.rs`、`music-platform/src/{window,single_instance,dialog,font}.rs`、`music-platform/src/audio/wasapi.rs`、`music-platform/src/wma.rs`、`music-core/src/test_support.rs`；前一组由桌面会话的 E2E 与手动 MC-5 覆盖，`test_support.rs` 只在 `test-support` feature 下编译、本身就是测试代码。它们都不计入全局数字，但仍会被 `cargo llvm-cov` 统计在 lcov 里；脚本按后缀匹配扣除并打印 `excluded from global`。
 - 基线：`tools/coverage-baseline.json` 入仓；全局下降 > 0.5% 失败。
 - 所有覆盖率命令必须 `--workspace`，不允许只跑单个 crate。
 
@@ -98,7 +98,7 @@ E1 断言 `row_count == 13`，逐行比对 title/artist/problem；时长由 code
 
 ## 6. E2E（进程级）
 
-`crates/music-app/tests/e2e.rs`（5 个用例，串行执行，实测总耗时 < 11 s）：
+`crates/music-app/tests/e2e.rs`（6 个用例，串行执行，实测总耗时 < 14 s）：
 
 ```
 for each scenario:
@@ -130,6 +130,7 @@ for each scenario:
 | E5 | 缺失与清理 | **部分自动**：不存在的文件夹 → `scan.failed_folders == 1`、toast「文件夹无法访问」、进程仍可用；删单文件后的 `missing` 行/清理为手工（MC-4） |
 | E6 | 单实例 | **自动**：第二个进程在 10 s 内以 0 退出，第一个仍存活 |
 | E7 | WAV | **自动**：临时目录写 2 s PCM16 WAV → 扫描 1 行、`duration_text == "0:02"`、autoplay 播放且 `position_ms > 200`，关停后 `library.json` 时长在 1.9–2.1 s |
+| E8 | WMA | **自动**：3 s WMA 夹具（`tests/fixtures/wma/tone.wma`，MF 编码）→ 扫描 1 行、`0:03`、autoplay 播放，关停后时长在 2.9–3.2 s |
 
 `MUSIC_E2E_AUTOPLAY=<行号>` 是第二个、也是最后一个测试钩子（`MUSIC_E2E_DUMP` 或
 `MUSIC_PERF=1` 时生效），用于在无输入注入能力的前提下触发播放。
@@ -171,7 +172,7 @@ for each scenario:
 
 - [ ] `tools/verify.ps1` 全绿（fmt/clippy/test/coverage）
 - [ ] 白名单文件 100%，全局 lines ≥ 90%
-- [ ] 五条 E2E 全绿，且运行期间 `window_rect.right <= 0`
+- [ ] 六条 E2E 全绿，且运行期间 `window_rect.right <= 0`
 - [ ] kittest 交互用例全绿；三张离屏截图人工确认中文与版式
 - [ ] `tools/mem-baseline.ps1` 稳态 ≤ 50 MB、峰值 ≤ 80 MB，写入 `docs/memory-log.md`
 - [ ] 性能预算六项达标

@@ -65,7 +65,7 @@ impl Drop for ComInit {
 /// Initializes MTA once per thread. `RPC_E_CHANGED_MODE` means the host thread
 /// was already initialized (usually STA); COM is usable and this guard must not
 /// uninitialize it.
-fn ensure_com() -> Result<(), AudioError> {
+pub(crate) fn ensure_com() -> Result<(), AudioError> {
     COM_INIT.with(|state| {
         if state.0.get() {
             return Ok(());

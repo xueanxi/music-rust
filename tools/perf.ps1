@@ -245,8 +245,9 @@ if ($Append) {
         $value = $results[$name]
         if ($null -eq $value) { '' } else { [math]::Round($value, 1) }
     }
-    $line = "| $(Get-Date -Format 'yyyy-MM-dd HH:mm') | " + ($cells -join ' | ') + ' | release，离屏，5000 行 / 5000 文件 |'
-    Add-Content -LiteralPath (Join-Path $root 'docs/perf-log.md') -Value $line -Encoding UTF8
+    $line = "| $(Get-Date -Format 'yyyy-MM-dd HH:mm') | " + ($cells -join ' | ') + ' | release, off-screen, 5000 rows / 5000 files |'
+    $log = Join-Path $root 'docs/perf-log.md'
+    [System.IO.File]::AppendAllText($log, $line + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
     Write-Host "appended to docs/perf-log.md"
 }
 if (-not $failed) {
