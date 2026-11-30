@@ -11,6 +11,8 @@ pub mod error;
 pub mod message;
 pub mod model;
 pub mod ports;
+pub mod repo;
+pub mod scan;
 pub mod timeline;
 pub mod volume;
 
@@ -27,5 +29,7 @@ pub use ports::{
     AtomicWriter, AudioSink, AudioSource, ChunkStatus, Clock, DirWalker, LibraryRepo,
     MetadataReader, ScanHandle, Scanner, SourceFactory, StateRepo, Transport,
 };
+pub use repo::JsonRepo;
+pub use scan::{next_scan_id, FsWalker, ThreadedScanner};
 pub use timeline::{compare_tracks, normalize_id, path_for_open, sort_key};
 pub use volume::{effective_gain, volume_to_gain, MAX_VOLUME};
