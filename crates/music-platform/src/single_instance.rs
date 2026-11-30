@@ -17,8 +17,13 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, WPARAM,
 };
-use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP, WM_CLOSE};
+use windows::Win32::System::Threading::{
+    CreateEventW, CreateMutexW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FlashWindowEx, PostMessageW, SetForegroundWindow, FLASHWINFO, FLASHW_ALL, FLASHW_TIMERNOFG,
+    WM_APP, WM_CLOSE,
+};
 
 use crate::fs_atomic::Win32Writer;
 use crate::util::win32_code;
@@ -234,6 +239,96 @@ pub fn activate(hwnd: HWND) -> bool {
     }
 }
 
+/// Named event a second instance signals so the first one can come to front.
+///
+/// A cross-process `WM_APP_ACTIVATE` needs a subclassed window procedure to be
+/// observed; the event gives the first instance a plain waitable handle whose
+/// owner thread calls `SetForegroundWindow` itself (the only process Windows
+/// may let do so) with the documented `FlashWindowEx` fallback.
+pub fn activate_event_name(data_dir: &Path) -> String {
+    format!(
+        r"Local\music-rust-{:016x}-activate",
+        fnv1a64(canonical_dir(data_dir).as_bytes())
+    )
+}
+
+/// First-instance side: create (or open) the activate event.
+pub struct ActivateListener {
+    handle: HANDLE,
+}
+
+// SAFETY: a kernel event handle is owned by this value; `WaitForSingleObject`
+// may be called from any thread and `HANDLE` is only a pointer-sized token.
+unsafe impl Send for ActivateListener {}
+
+impl ActivateListener {
+    /// `None` when the event cannot be created; activation then degrades to the
+    /// `WM_APP_ACTIVATE` post, exactly as before.
+    pub fn new(data_dir: &Path) -> Option<Self> {
+        let name = to_wide(&activate_event_name(data_dir));
+        match unsafe { CreateEventW(None, false, false, PCWSTR(name.as_ptr())) } {
+            Ok(handle) => Some(Self { handle }),
+            Err(err) => {
+                warn!(error = %err, "CreateEventW(activate) failed");
+                None
+            }
+        }
+    }
+
+    /// Block for up to `timeout_ms`; `true` when the event was signalled.
+    pub fn wait(&self, timeout_ms: u32) -> bool {
+        (unsafe { WaitForSingleObject(self.handle, timeout_ms) })
+            == windows::Win32::Foundation::WAIT_OBJECT_0
+    }
+}
+
+impl Drop for ActivateListener {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseHandle(self.handle) };
+    }
+}
+
+/// Second-instance side: wake the first instance's listener.
+pub fn signal_activate(data_dir: &Path) -> bool {
+    let name = to_wide(&activate_event_name(data_dir));
+    match unsafe { OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(name.as_ptr())) } {
+        Ok(event) => {
+            let ok = unsafe { SetEvent(event) }.is_ok();
+            let _ = unsafe { CloseHandle(event) };
+            ok
+        }
+        Err(err) => {
+            debug!(error = %err, "OpenEventW(activate) failed");
+            false
+        }
+    }
+}
+
+/// Bring a window to the foreground, falling back to flashing its taskbar
+/// button (decisions.md T18: never promise top-most).
+pub fn bring_to_front(hwnd: HWND) -> bool {
+    if unsafe { SetForegroundWindow(hwnd) }.as_bool() {
+        return true;
+    }
+    let info = FLASHWINFO {
+        cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
+        hwnd,
+        dwFlags: FLASHW_ALL | FLASHW_TIMERNOFG,
+        uCount: 3,
+        dwTimeout: 0,
+    };
+    unsafe { FlashWindowEx(&info) }.as_bool();
+    false
+}
+
+/// [`bring_to_front`] for an `instance.json` handle.
+pub fn bring_to_front_raw(hwnd: usize) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    bring_to_front(HWND(hwnd as *mut core::ffi::c_void))
+}
+
 /// Full `Local\music-rust-<16 hex>` mutex name for a data directory.
 pub fn mutex_name(data_dir: &Path) -> String {
     format!(
@@ -277,6 +372,29 @@ fn to_wide(value: &str) -> Vec<u16> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn activate_event_roundtrips_between_two_listeners() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let dir = temp.path().join("data");
+        std::fs::create_dir_all(&dir).expect("dir");
+        let listener = super::ActivateListener::new(&dir).expect("listener");
+        assert_eq!(
+            super::activate_event_name(&dir),
+            super::activate_event_name(&dir)
+        );
+        assert!(!listener.wait(10), "no signal yet");
+        assert!(super::signal_activate(&dir));
+        assert!(listener.wait(1000), "signal must wake the listener");
+    }
+
+    #[test]
+    fn activate_events_are_per_data_directory() {
+        let a = super::activate_event_name(std::path::Path::new(r"C:"));
+        let b = super::activate_event_name(std::path::Path::new(r"C:"));
+        assert_ne!(a, b);
+        assert!(a.starts_with(r"Local\music-rust-"));
+    }
+
     use super::*;
 
     fn info(hwnd: usize) -> InstanceInfo {

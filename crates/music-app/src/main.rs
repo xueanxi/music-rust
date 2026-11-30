@@ -8,6 +8,11 @@ use tracing_subscriber::EnvFilter;
 fn main() {
     let config = music_app::AppConfig::from_env();
     let _guard = init_logging(&config);
+    // GUI threads' panics go to stderr, which a windows-subsystem binary does
+    // not have; keep them in the log file instead.
+    std::panic::set_hook(Box::new(|info| {
+        tracing::error!(%info, "panic");
+    }));
     if let Err(err) = music_app::host::run(config) {
         tracing::error!(%err, "eframe exited with an error");
     }

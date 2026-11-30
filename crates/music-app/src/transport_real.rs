@@ -17,6 +17,12 @@ pub struct RealTransport {
     sink: Box<dyn AudioSink>,
     source: Option<Box<dyn AudioSource>>,
     spec: Option<SourceSpec>,
+    /// Media time of the last seek (or zero after `open`).
+    seek_base: Duration,
+    /// Sink clock reading when `seek_base` was established. The sink clock is
+    /// monotonic across flushes but knows nothing about media time, so the
+    /// playhead is `seek_base + (sink.position() - anchor)`.
+    anchor: Duration,
 }
 
 impl RealTransport {
@@ -27,6 +33,8 @@ impl RealTransport {
             sink,
             source: None,
             spec: None,
+            seek_base: Duration::ZERO,
+            anchor: Duration::ZERO,
         }
     }
 
@@ -67,6 +75,8 @@ impl Transport for RealTransport {
         let source = factory.open(path)?;
         let spec = source.spec();
         self.sink.start(spec).map_err(audio_to_decode)?;
+        self.seek_base = Duration::ZERO;
+        self.anchor = self.sink.position();
         self.source = Some(source);
         self.spec = Some(spec);
         Ok(spec)
@@ -78,8 +88,13 @@ impl Transport for RealTransport {
             .as_mut()
             .ok_or_else(|| DecodeError::Corrupt("no stream is open".to_owned()))?;
         source.seek(to)?;
-        // Drop the queued audio and re-anchor IAudioClock to the new position.
-        self.sink.flush().map_err(audio_to_decode)
+        // Drop the queued audio, then establish a new media-time base: the
+        // device clock keeps counting frames since the stream opened and knows
+        // nothing about the decoder's new timestamp.
+        self.sink.flush().map_err(audio_to_decode)?;
+        self.seek_base = to;
+        self.anchor = self.sink.position();
+        Ok(())
     }
 
     fn pause(&mut self) {
@@ -114,7 +129,8 @@ impl Transport for RealTransport {
     }
 
     fn position(&self) -> Duration {
-        self.sink.position()
+        self.seek_base
+            .saturating_add(self.sink.position().saturating_sub(self.anchor))
     }
 
     fn poll_event(&mut self) -> Option<AudioEvent> {

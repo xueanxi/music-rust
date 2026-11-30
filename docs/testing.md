@@ -98,7 +98,7 @@ E1 断言 `row_count == 13`，逐行比对 title/artist/problem；时长由 code
 
 ## 6. E2E（进程级）
 
-`crates/music-app/tests/e2e.rs`（4 个用例，实测总耗时 < 3 s）：
+`crates/music-app/tests/e2e.rs`（4 个用例，串行执行，实测总耗时 < 8 s）：
 
 ```
 for each scenario:
@@ -113,10 +113,13 @@ for each scenario:
 ```
 
 **焦点安全**：仅“放在屏幕外”并不等于不抢焦点——创建可见窗口本身会激活它。E2E 模式下：
-1. `ViewportBuilder::with_visible(false)`：先隐藏创建；
+1. `ViewportBuilder::with_position(-3000,0)` 创建，窗口从第一帧起就在屏幕外；
 2. 找到 HWND 后 `SetWindowLongPtrW(GWLP_EXSTYLE, … | WS_EX_NOACTIVATE)`，再 `SetWindowPos(SWP_NOACTIVATE|SWP_FRAMECHANGED)`，最后 `ShowWindow(SW_SHOWNOACTIVATE)`；
 3. 只用 `PostMessage`/快照文件驱动，**禁用 `SendInput`/`SetCursorPos`/`SetForegroundWindow`/`AttachThreadInput`**（实测 `SendInput` 的绝对坐标以真实桌面为基准，负坐标被钳到 0，会点到用户正在用的窗口）；
 4. 实测 `GetForegroundWindow()` 在启动前后不变（`make_no_activate` + `SHOWNOACTIVATE`）。
+
+窗口不隐藏创建：`with_visible(false)` 的窗口不再收到重绘，快照与播放进度会停住（T09 实测），
+所以必须“可见但在屏幕外”。
 
 | # | 场景 | 现状 |
 |---|---|---|
@@ -127,7 +130,8 @@ for each scenario:
 | E5 | 缺失与清理 | **部分自动**：不存在的文件夹 → `scan.failed_folders == 1`、toast「文件夹无法访问」、进程仍可用；删单文件后的 `missing` 行/清理为手工（MC-4） |
 | E6 | 单实例 | **自动**：第二个进程在 10 s 内以 0 退出，第一个仍存活 |
 
-`MUSIC_E2E_AUTOPLAY=<行号>` 是第二个、也是最后一个测试钩子（仅当 `MUSIC_E2E_DUMP` 存在时生效），用于在无输入注入能力的前提下触发播放。
+`MUSIC_E2E_AUTOPLAY=<行号>` 是第二个、也是最后一个测试钩子（`MUSIC_E2E_DUMP` 或
+`MUSIC_PERF=1` 时生效），用于在无输入注入能力的前提下触发播放。
 
 ## 7. 内存基线
 
@@ -152,6 +156,11 @@ for each scenario:
 | 双击到出声 | ≤ 150 ms | 命令时间戳 → 第一次 `position_ms > 0` |
 | seek 响应 | ≤ 100 ms | 命令时间戳 → 位置跳变 |
 | 曲库保存 | ≤ 50 ms | persist 线程日志 |
+
+采集入口：`tools/perf.ps1`（release，离屏 `-3000,0`，`MUSIC_PERF=1`）。它跑冷启动、5000 文件扫描、
+点击出声、seek 与保存五项并判定预算；帧率一行只作参考：离屏窗口会被 DWM 降频，
+`frame_p95_ms` 不能用来判定 60 fps，滚动帧率在副屏按 MC-7 人工确认（`AGENTS.md` 规则 1
+禁止测试窗口出现在主屏）。
 
 ## 9. 人工验证
 

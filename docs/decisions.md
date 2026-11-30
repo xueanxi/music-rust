@@ -150,7 +150,7 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 
 ## 5. 数字口径
 
-- 内存：只认 `PROCESS_MEMORY_COUNTERS_EX2.PrivateWorkingSetSize`（任务管理器“内存(专用工作集)”同源）。首个整机基线（release、900×600、5000 行、13 个真实夹具、WASAPI 共享模式）为 **median 46.77 MB / peak 46.92 MB**（`docs/memory-log.md`）；同一进程的提交量比私有工作集高约 17 MB，总工作集更高——三者不可混用。探查程序（egui 0.37、1143×797、5000 行文本）曾是 43.7 MB，可作纯 UI 上限参考。
+- 内存：只认 `PROCESS_MEMORY_COUNTERS_EX2.PrivateWorkingSetSize`（任务管理器“内存(专用工作集)”同源）。首个整机基线（release、900×600、5000 行、13 个真实夹具、WASAPI 共享模式）为 **median 46.77 MB / peak 46.92 MB**（`docs/memory-log.md`；T09 用 40 样本复测为 median 48.05 / peak 52.95，峰值含启动，仍低于 80 MB 峰值预算）；同一进程的提交量比私有工作集高约 17 MB，总工作集更高——三者不可混用。探查程序（egui 0.37、1143×797、5000 行文本）曾是 43.7 MB，可作纯 UI 上限参考。
 - 预算余量只有约 3 MB：任何新增依赖、字体图集膨胀、图片缓存都会吃掉它。缓解顺序：缩窗口 → 减少常驻字形 → 关 accesskit → 才考虑放宽预算。
 - 性能：55 fps / 150 ms / 100 ms 三项的测法见 `testing.md` §8；不达标即回归。
 - 估算不进入合计：`architecture.md` §8 的表分“实测”与“估算”两列。

@@ -23,9 +23,10 @@ pub use font::{load_from as load_system_cjk_from, load_system_cjk, SystemFont, S
 pub use fs_atomic::{FailPolicy, Win32Writer};
 pub use monitor::{Monitor, MonitorList, Rect};
 pub use single_instance::{
-    acquire, activate, activate_raw, clear_instance, mutex_name, read_instance, request_close_raw,
-    wait_for_instance, write_instance, AcquireResult, InstanceInfo, SingleInstance,
-    WM_APP_ACTIVATE,
+    acquire, activate, activate_event_name, activate_raw, bring_to_front, bring_to_front_raw,
+    clear_instance, mutex_name, read_instance, request_close_raw, signal_activate,
+    wait_for_instance, write_instance, AcquireResult, ActivateListener, InstanceInfo,
+    SingleInstance, WM_APP_ACTIVATE,
 };
 pub use window::{
     apply_dark_titlebar, dpi_to_scale, find_window, load_icon, logical_to_physical,

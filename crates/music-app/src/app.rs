@@ -416,6 +416,16 @@ impl App {
         self.state.playback
     }
 
+    /// True when the first scan finished and at least one row is visible.
+    pub fn ready_to_autoplay(&self) -> bool {
+        !self.backend.scan_progress().scanning && !self.visible_ids().is_empty()
+    }
+
+    /// Current playhead (backend hint; updated every frame).
+    pub fn position(&self) -> Duration {
+        self.backend.position()
+    }
+
     /// Ids of the rows currently visible, in view order (E2E autoplay uses the
     /// same order the table shows).
     pub fn visible_ids(&self) -> Vec<music_core::TrackId> {

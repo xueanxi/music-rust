@@ -1,9 +1,51 @@
 # music-rust
 
-Windows 11 x64 上的低内存 MP3 播放器。Rust + egui，单 exe 绿色版，目标运行内存
+Windows 11 x64 上的低内存 MP3 播放器。Rust + egui，单 exe 绿色版，运行内存
 （专用工作集）稳态 ≤ 50 MB。
 
-**当前状态：设计待审，尚未写业务代码。**
+**当前状态：v1 已实现并通过门禁。** 播放/暂停/切歌/进度/音量/随机与循环、可拖拽队列、
+添加/移除文件夹（递归）、搜索、排序、收藏、收藏列表、拖文件夹导入、单实例与重启恢复均可用。
+
+## 快速开始
+
+```powershell
+cargo build --release -p music-app
+.\target\release\music-rust.exe
+```
+
+- 首次启动点右上角「添加文件夹」，或把文件夹直接拖进窗口。
+- 数据目录：优先 exe 同级的 `data\`；不可写时退回 `%LOCALAPPDATA%\music-rust\data\`。
+  其中有 `library.json`、`state.json`、`music-rust.log`。
+- 日志级别用 `MUSIC_LOG`（默认 `info`，调试用 `MUSIC_LOG=debug`）。
+- 快捷键：空格播放/暂停，Esc 关闭弹窗。
+
+## 环境变量
+
+| 变量 | 用途 |
+|---|---|
+| `MUSIC_DATA_DIR` | 覆盖数据目录（测试用） |
+| `MUSIC_AUDIO=null` | 不打开音频设备（无声，仍走完整解码） |
+| `MUSIC_WINDOW_POS=x,y` | 强制窗口左上角（物理像素） |
+| `MUSIC_LOG` | tracing 过滤串，如 `music_app=debug` |
+| `MUSIC_PERF=1` | 帧耗时与点击出声/seek 延迟写入日志 |
+
+E2E 专用钩子（`MUSIC_E2E_DUMP`、`MUSIC_E2E_AUTOPLAY`）见
+[docs/testing.md](docs/testing.md) §6，正常使用不要设置。
+
+## 验证
+
+```powershell
+tools/verify.ps1            # fmt + clippy + test
+tools/verify.ps1 -Full      # 上面 + 覆盖率门禁
+tools/verify.ps1 -E2E       # 4 条进程级 E2E
+tools/verify.ps1 -Mem       # 内存基线（离屏）
+tools/perf.ps1              # 五项性能预算（冷启动/扫描/出声/seek/保存）
+```
+
+当前数字：全局行覆盖率 91.5%，`music-core` 白名单 7 个文件 100%；release 稳态
+46.8 MB / 峰值 46.9 MB（900×600，5000 首）；冷启动 285 ms、5000 文件扫描 574 ms、
+点击出声 24 ms、seek 65 ms、保存 10 ms。基线见 [docs/memory-log.md](docs/memory-log.md)
+与 [docs/perf-log.md](docs/perf-log.md)。
 
 ## 文档
 
@@ -13,6 +55,7 @@ Windows 11 x64 上的低内存 MP3 播放器。Rust + egui，单 exe 绿色版�
 | [docs/architecture.md](docs/architecture.md) | crate 划分、核心 trait、数据模型、线程模型、内存拆账、磁盘格式 |
 | [docs/ui.md](docs/ui.md) | 界面布局、配色、字体、交互与空态 |
 | [docs/testing.md](docs/testing.md) | 测试分层、覆盖率门禁、E2E 场景、内存基线、完成定义 |
+| [docs/manual-checks.md](docs/manual-checks.md) | 需要人在副屏确认的检查项 |
 | [AGENTS.md](AGENTS.md) | 给 agent 的硬规则（测试窗口绝不出现在用户屏幕上） |
 
 ## 范围（v1）
@@ -28,4 +71,4 @@ Windows 11 x64 上的低内存 MP3 播放器。Rust + egui，单 exe 绿色版�
 - 仅 Windows 11 / x64；不写注册表、不装服务
 - 内存：Release 下专用工作集稳态 ≤ 50 MB，峰值 ≤ 80 MB（测法与门禁见 testing.md）
 - 格式：v1 只支持 MP3，解码器经 `AudioSource` trait 可插拔
-- 测试：全局覆盖率 ≥ 90%，`music-core` 白名单 100%，五条 E2E 主路径
+- 测试：全局覆盖率 ≥ 90%，`music-core` 白名单 100%，4 条进程级 E2E；自动化窗口必须离屏
