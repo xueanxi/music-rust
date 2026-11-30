@@ -1,81 +1,161 @@
-# 测试与验收（music-rust v1）
+# 测试与验收（music-rust v1 · v2）
 
-要求：全局单元测试覆盖率 ≥ 90%，`music-core` 白名单文件 100%，E2E 覆盖五条主路径。
-所有测试**不出声、不弹可见窗口、不抢焦点**（见 `AGENTS.md`）。
+铁律：**所有测试不出声、不在任何显示器上出现窗口、不抢焦点**（`AGENTS.md`）。GUI 窗口一律 `MUSIC_WINDOW_POS=-3000,0` 并回读矩形自检。
 
 ## 1. 分层
 
-| 层 | 位置 | 跑什么 | 依赖 |
+| 层 | 位置 | 跑什么 | 是否需要桌面 |
 |---|---|---|---|
-| 单元 | `music-core/src/**` | 模型不变量、队列、扫描编排、持久化、播放控制器 | 无 IO（repo 用 `tempfile`） |
-| 属性 | `music-core/tests/props.rs` | 用 proptest 生成随机操作序列打队列状态机 | —— |
-| 契约 | `music-codec/tests/`、`music-audio/tests/` | 同一段音频解码出的 PCM 哈希；`NullAudioSink` 时序 | 真实 mp3 fixture |
-| UI | `music-app/tests/ui_*.rs` | `egui_kittest` 驱动：点击/输入/键盘，快照比对 | 无窗口 |
-| E2E | `music-app/tests/e2e_*.rs` | 真实窗口，离屏，`NullAudioSink`，accesskit 定位控件 | 桌面会话 |
-| 门禁 | `tools/*.ps1` | 覆盖率、内存、clippy、fmt | CI |
+| 单元 | `src/**/tests.rs`（`#[cfg(test)]`） | 纯逻辑、表驱动 | 否 |
+| 属性 | `crates/music-core/tests/props.rs` | 队列不变量，10 000 步 | 否 |
+| 契约 | `crates/{music-codec,music-platform}/tests/` | PCM 哈希、sink 契约、原子写 | 否 |
+| UI | `crates/music-app/tests/ui_*.rs` | `egui_kittest` 驱动真实 `App` | 否（无窗口） |
+| E2E | `crates/music-app/tests/e2e.rs` | 启动真实 exe，读 `E2eSnapshot` | 是（离屏） |
+| 门禁 | `tools/*.ps1` | 覆盖率、内存、性能、fmt/clippy | 否 |
+
+约定：单元测试必须放在模块目录下的 `tests.rs`（`src/foo/mod.rs` + `src/foo/tests.rs`），便于覆盖率按文件名排除测试代码；测试辅助放 `test_support.rs`。
+
+**构建盘空间**：egui 依赖树 + kittest 的 debug 产物实测约 2.6 GB；`tools/verify.ps1` 第一步检查构建盘空闲 ≥ 5 GB，不足直接失败（实测磁盘写满会让 rustc 报 `IO failure on output stream` 并留下半个 target）。
 
 ## 2. 覆盖率门禁
 
-- 工具：`cargo-llvm-cov`（`llvm-tools-preview` 已装），输出 `lcov` 与文本摘要。
-- 全局阈值：**行覆盖 ≥ 90%**（`--fail-under-lines 90`）。
-- 白名单 100%：`tools/core-100.txt` 逐行列文件路径，脚本对每个文件单独要求 100%，缺一个失败一个。
-  首版白名单：`model.rs`、`library.rs`、`queue.rs`、`scan.rs`、`repo.rs`、`playback.rs`、`ports.rs`。
-- 排除项必须写进 `tools/coverage-exclude.txt` 并注明理由（只允许：`main.rs` 装配、WASAPI FFI 薄封装、egui 绘制代码）。
-- CI 上覆盖率下降直接红，不做“先合再补”。
+```
+cargo llvm-cov --workspace --all-targets --lcov --output-path target/coverage.lcov
+cargo llvm-cov report --json --summary-only > target/coverage.json
+```
 
-## 3. 单元测试要点（core 为什么能到 100%）
+- 全局：`--fail-under-lines 90` 作为粗闸（实测该参数只做聚合判断，不支持分支覆盖——stable 上分支数据永远是 0）。
+- **逐文件 100% 由 `tools/coverage.ps1` 的正向白名单实现**：脚本直接解析 lcov 的 `SF:`/`DA:`，路径做 `\`→`/` 归一与大小写不敏感匹配，白名单文件若在 lcov 中找不到记录直接失败（防重命名后静默漏检）。
+- **不要依赖 `--ignore-filename-regex` 做门禁**：它匹配的是反斜杠原始路径，`core/src` 这类写法会静默不匹配（fail-open，危险方向）。正则只用于给人看的汇总表。
+- 白名单：`model.rs`、`timeline.rs`、`volume.rs`、`library/mod.rs`、`queue/mod.rs`、`player/mod.rs`、`scan/mod.rs`、`repo/mod.rs`。每个文件配表驱动用例清单（用例名 ↔ 分支）。
+- 不白名单：`ports.rs`（只有签名）、`error.rs`（只有 derive）、`ui/*.rs`（渲染代码行数虚高，靠 kittest 交互覆盖）。
+- `tools/coverage-exclude.txt` 只允许：`music-app/src/{main,wiring,playback_thread,persist_thread}.rs`、`music-platform/src/{window,single_instance,dialog,font}.rs`、`music-platform/src/audio/wasapi.rs`；这些由桌面会话的 E2E 覆盖，不计入 CI 数字。
+- 基线：`tools/coverage-baseline.json` 入仓；全局下降 > 0.5% 失败。
+- 所有覆盖率命令必须 `--workspace`，不允许只跑单个 crate。
 
-- 所有时间相关逻辑经 `Clock` 注入，测试用 `FakeClock` 手动推进，不 `sleep`。
-- 所有文件系统经 `MetadataReader` + `Repository` 注入，坏文件/慢文件/无权限目录都是普通用例。
-- 队列用“操作序列 + 不变量断言”：随机 10 000 步（增删、重排、随机、循环切换、移除当前项）后检查四条不变量与索引合法性。
-- 持久化：round-trip、版本迁移、坏 JSON → `.bak` 回退 → 双坏 → 归档并以空库启动。
-- 播放控制器：坏文件连跳 3 首停止、seek 后位置单调、暂停期间位置不变、切歌清空缓冲。
+## 3. 夹具
 
-## 4. E2E 五条主路径
+### 3.1 目录
 
-固定夹具：`tests/fixtures/lib/`（12 个文件：9 个正常、1 个无 ID3、1 个截断损坏、1 个中文长标题）。
+```
+tests/fixtures/
+  README.md            来源与授权（全部合成，无第三方版权）
+  source.mp3           唯一素材：raw/test2.mp3（4.1 MB，本地使用）
+  lib/                 12 个生成文件（每个 ~20 KB）
+  fixtures.lock        sha256 清单
+```
 
-| # | 场景 | 断言 |
+### 3.2 生成器
+
+`tools/fixture-gen`（独立 crate，不参与 workspace 构建）：
+
+1. 读 `source.mp3`，解析 ID3v2 头得到音频起点；
+2. 顺序扫描 MPEG-1 Layer III 帧头，截取前 20 个完整帧（约 10–20 KB）；
+3. 用 `id3` crate 写入 v2.4 标签（UTF-8）；
+4. 按表生成 12 个文件；截断文件 = 正常文件的 60% 字节；坏 ID3 = 把标签长度字段改大（音频完好）。
+
+### 3.3 预期表（E1 的唯一依据）
+
+| 文件 | title | artist | 时长 | problem | 可播放 |
+|---|---|---|---|---|---|
+| 01-qingtian.mp3 | 晴天 | 周杰伦 | 0:32 | — | 是 |
+| 02-yekong.mp3 | 夜空中最亮的星 | 逃跑计划 | 0:32 | — | 是 |
+| 03-daoxiang.mp3 | 稻香 | 周杰伦 | 0:32 | — | 是 |
+| 04-pingfan.mp3 | 平凡之路 | 朴树 | 0:32 | — | 是 |
+| 05-qifengle.mp3 | 起风了 | 买辣椒也用券 | 0:32 | — | 是 |
+| 06-guangnian.mp3 | 光年之外 | 邓紫棋 | 0:32 | — | 是 |
+| 07-hello.mp3 | Hello, World | Various | 0:32 | — | 是 |
+| 08-yequ.mp3 | 夜曲 | 周杰伦 | 0:32 | — | 是 |
+| 09-long-title.mp3 | （40 个汉字的标题） | 测试艺术家 | 0:32 | — | 是 |
+| 10-noid3.mp3 | 10-noid3 | 未知艺术家 | 0:32 | — | 是 |
+| 11-truncated.mp3 | 11-truncated | 未知艺术家 | —:— | DecodeFailed | 否 |
+| 12-bad-id3.mp3 | 12-bad-id3 | 未知艺术家 | 0:32 | MetaUnreadable | 是（T17 跳过标签） |
+
+所有用例先 `copy_dir` 到 `tempfile::tempdir()`，**绝不修改 `tests/fixtures`**（E5 删文件只删副本）。
+
+## 4. 覆盖率之外的行为测试
+
+- 关停：`shutdown_while_buffer_full_terminates_within_1s`。
+- 设备丢失：`device_invalidated_pauses_and_keeps_position`。
+- 差集：`scan_failure_does_not_mark_missing`、`removed_folder_messages_are_dropped`。
+- 只读：`remove_folder_leaves_disk_untouched`（sha256 清单前后比对）。
+
+## 5. UI 测试（egui_kittest）
+
+- `Harness::new_eframe` 驱动真实 `App`；依赖注入：`MemoryRepo`、`FakeTransport`、`NullSink`、`FixedClock`、系统字体（mmap，与生产一致）。
+- **`egui` 依赖必须显式开 `default_fonts`**：`egui_kittest` 会把 egui 以 `default-features = false` 拉进来，缺这个 feature 时所有测试 panic “No glyph for 'p' … Installed fonts: []”。
+- 用 `Harness::new_ui_state(|ui, app: &mut App| app.ui(ui), App::new())` 才能拿到 `harness.state()`；`Harness::new_ui` 返回 `Harness<()>`，断不到状态。
+- 覆盖：三视图空态、12 行列表、搜索过滤/无结果、排序切换、选中/双击播放、收藏、文件夹 popover、两个确认对话框、缺失行、文本框中按空格不切歌、行高与列宽（读节点矩形）。
+- **不做图像快照**：egui 0.37 的 `kittest` 快照渲染器需要 `wgpu` feature（实测缺它会 panic "No default renderer available"），而 wgpu 会引入 260 MB 级内存与大量编译时间；跨机器字体版本差异也让像素基线不可靠。
+- 视觉检查用真实进程的离屏 `PrintWindow` 截图（glow 后端实测可截、非黑屏），产物落 `target/screenshots/`，只作人工审阅，不进 CI 门禁。
+- kittest 注意：只有可见行在树里；相同文案可能出现两次（sizing pass），用 `get_all_by_label().next()`；`Harness::run()` 在应用无条件 `request_repaint()` 时会 `ExceededMaxSteps`，测试构建需关闭该行为。
+
+## 6. E2E（进程级）
+
+`crates/music-app/tests/e2e.rs`：
+
+```
+for each scenario:
+  dir = tempdir(); copy fixtures/lib -> dir/lib
+  env: MUSIC_DATA_DIR=dir/data, MUSIC_AUDIO=null, MUSIC_WINDOW_POS=-3000,0,
+       MUSIC_NO_SINGLE_INSTANCE=1, MUSIC_E2E_DUMP=dir/snapshot.json, MUSIC_LOG=debug
+  spawn env!("CARGO_BIN_EXE_music-rust")
+  poll snapshot.json（≤5 s）直到条件满足
+  校验 window_rect.right <= 0（绝不出现屏幕）
+  SendMessageW(WM_CLOSE) → 等待退出 ≤3 s，exit code 0
+```
+
+**焦点安全**：仅“放在屏幕外”并不等于不抢焦点——创建可见窗口本身会激活它。E2E 模式下必须：
+1. `ViewportBuilder::with_active(false)`；
+2. 创建后 `SetWindowLongPtrW(GWLP_EXSTYLE, … | WS_EX_NOACTIVATE)`，再 `SetWindowPos(SWP_NOACTIVATE)`；
+3. 只用 `PostMessage`/快照文件驱动，**禁用 `SendInput`/`SetCursorPos`/`SetForegroundWindow`/`AttachThreadInput`**（实测 `SendInput` 的绝对坐标以真实桌面为基准，负坐标被钳到 0，会点到用户正在用的窗口）。
+4. 断言 `GetForegroundWindow()` 在用例前后未变。
+
+| # | 场景 | 断言（读 snapshot） |
 |---|---|---|
-| E1 | 导入文件夹 | 12 行出现；无 ID3 的显示文件名；损坏文件不崩溃；计数显示“12 首” |
-| E2 | 播放 | 双击第 3 行 → 状态为播放、2 秒内位置 > 0；空格 → 暂停且位置不再增长；再空格恢复 |
-| E3 | 收藏 | 点 ♡ → 收藏视图出现该曲；重启进程后仍在 |
-| E4 | 重启恢复 | 队列、音量、窗口位置尺寸一致；当前曲进度为 0；不自动播放 |
-| E5 | 缺失与清理 | 删除 1 个文件后重启 → 该行灰显“缺失”、收藏仍显示；“清理失效项”后行消失、收藏同步消失 |
+| E1 | 导入文件夹 | `row_count == 12`；12 行的 title/artist/problem 与 §3.3 表一致；`scan.scanning == false` |
+| E2 | 播放 | 双击第 3 行（kittest 层）/ E2E 用 `MUSIC_E2E_AUTOPLAY=3` 钩子；`state == Playing`，2 s 内 `position_ms > 0`；发送暂停后位置不再增长 |
+| E3 | 收藏 | 收藏第 1 行 → `rows[0].favorite == true`；重启进程后仍为 true |
+| E4 | 重启恢复 | 退出后 `state.json` 的 queue/volume/window 符合期望；带 `MUSIC_WINDOW_POS` 重启后 `window_rect` 与 env 一致（物理像素，±2） |
+| E5 | 缺失与清理 | 删副本中 1 个文件 → 重启 → 该行 `missing == true`；收藏视图仍含它；执行清理后 `row_count` 减 1 |
 
-运行方式：`cargo test --test e2e -- --test-threads=1`（窗口相关必须串行）。
-窗口定位：`MUSIC_WINDOW_POS=-3000,0`，每个用例启动后回读 `GetWindowRect`，若 `right > 0` 立即失败并杀进程 —— 测试绝不允许把窗口放到用户屏幕上。
+`MUSIC_E2E_AUTOPLAY=<行号>` 是第二个、也是最后一个测试钩子（仅当 `MUSIC_E2E_DUMP` 存在时生效），用于在无输入注入能力的前提下触发播放。
 
-## 5. 内存基线
+## 7. 内存基线
 
-- 脚本：`tools/mem-baseline.ps1`。
-- 夹具：`tools/gen-fixture.ps1` 生成 5000 条 `library.json` + 20 个真实小 mp3（扫描用）。
-- 步骤：release 构建 → 离屏启动 → 等 8 s → 采样 `\Process(music-rust)\Working Set - Private` 3 次取中位 → 模拟滚动 10 s 再采 3 次 → 输出稳态/峰值。
-- 阈值：稳态 ≤ 50 MB，峰值 ≤ 80 MB；超阈值脚本非零退出。
-- 每次 PR 记录两个数字到 `docs/memory-log.md`，与上一版对比，单次上涨 > 3 MB 需要说明。
+- 进程定位按 **PID**（由 snapshot 提供），不按进程名。
+- 读数：`K32GetProcessMemoryInfo` + `PROCESS_MEMORY_COUNTERS_EX2.PrivateWorkingSetSize`（与任务管理器“内存(专用工作集)”同源）。
+  - **不要**用 `PrivateUsage`：那是提交量，实测同一进程 `60.4 MB` vs 专用工作集 `43.7 MB`，差 17 MB，会把“达标”误判成“超标”。
+  - **不要**用 PDH 计数器名：中文系统上 `Working Set - Private` 是本地化名称，且非管理员可能被拒。
+- 校准参考（2026-11-30，本机，egui 0.37 探查程序，1143×797、5000 行、约 200 个汉字字形）：专用工作集 43.7 MB / 提交量 60.4 MB / 总工作集 88.7 MB。规格的 900×600 目标应低于此值，但差多少必须由首次基线给出。
+- 稳态：首帧后 8 s 开始，每 250 ms × 40 次，取中位数（无扫描、无保存、不在滚动）。
+- 峰值：全程 100 ms 轮询取最大值；用例必须包含“强制保存 + 全量滚动 + 一次重扫”。
+- 机器：写死基准机（主机名、CPU、GPU/驱动、Defender 状态），记录在 `docs/memory-log.md` 表头；换机必须重测并标注。
+- 夹具：`library.json` 的 sha256 一并记录。
+- 门禁：稳态 ≤ 50 MB，峰值 ≤ 80 MB；相对基线 +3 MB 为软告警（需在 PR 说明）。
 
-## 6. 性能预算（超出即视为回归）
+## 8. 性能预算
 
-| 指标 | 预算 |
-|---|---|
-| 冷启动到可交互（5000 首） | ≤ 1.5 s |
-| 5000 首冷扫描 | ≤ 3 s（SSD） |
-| 滚动帧率 | ≥ 55 fps（900×600） |
-| 双击到出声 | ≤ 150 ms |
-| seek 响应 | ≤ 100 ms |
-| 曲库保存（5000 首） | ≤ 50 ms |
+| 指标 | 预算 | 测法 |
+|---|---|---|
+| 冷启动到可交互（5000 首） | ≤ 1.5 s | 进程创建 → snapshot 首次出现且 `scan.done` |
+| 5000 首扫描（warm cache） | ≤ 3 s | `scan.started_at` → `finished_at`，写入日志 |
+| 滚动帧率 | ≥ 55 fps | kittest 之外的用户态测量：`MUSIC_PERF=1` 时每帧耗时写日志，取 P95 |
+| 双击到出声 | ≤ 150 ms | 命令时间戳 → 第一次 `position_ms > 0` |
+| seek 响应 | ≤ 100 ms | 命令时间戳 → 位置跳变 |
+| 曲库保存 | ≤ 50 ms | persist 线程日志 |
 
-## 7. CI
+## 9. 人工验证
 
-- `windows-latest`：`fmt --check`、`clippy -D warnings`、`cargo test -p music-core`、覆盖率门禁、`cargo build --release`。
-- UI 快照测试在 CI 上跑（kittest 不需要桌面），但字体用固定测试字体，避免跨机器像素差异。
-- E2E 需要真实桌面会话：跑在自托管 runner 或本地 `tools\verify.ps1`；CI 上跳过并显式标记 `skipped (no desktop)`，不伪装成通过。
+见 `docs/manual-checks.md`：坏文件、拔耳机、删文件夹、硬盘未插。每条必须填 Actual 与日期。
 
-## 8. 完成定义（DoD）
+## 10. 完成定义（DoD）
 
-- [ ] 五条 E2E 全绿，且运行期间用户屏幕上无任何窗口出现
-- [ ] 覆盖率门禁通过，白名单文件 100%
-- [ ] 内存基线稳态 ≤ 50 MB、峰值 ≤ 80 MB，数字写入 `docs/memory-log.md`
-- [ ] 性能预算全部达标
-- [ ] 坏文件、拔耳机、删文件夹、硬盘未插四种异常都有人工验证记录
-- [ ] `data/` 目录可整体删除，重启后以空库正常工作
+- [ ] `tools/verify.ps1` 全绿（fmt/clippy/test/coverage）
+- [ ] 白名单文件 100%，全局 lines ≥ 90%
+- [ ] 五条 E2E 全绿，且运行期间 `window_rect.right <= 0`
+- [ ] kittest 交互用例全绿；三张离屏截图人工确认中文与版式
+- [ ] `tools/mem-baseline.ps1` 稳态 ≤ 50 MB、峰值 ≤ 80 MB，写入 `docs/memory-log.md`
+- [ ] 性能预算六项达标
+- [ ] `docs/manual-checks.md` 四条有记录
+- [ ] 删除 `data/` 后重启可正常工作

@@ -95,7 +95,7 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | **T5** | 输出：WASAPI 共享模式，`AUTOCONVERTPCM \| SRC_DEFAULT_QUALITY \| EVENTCALLBACK`；源格式固定 44.1k/2ch/f32；`IAudioClient::Initialize(SHARED, …, 0 periodicity)` |
 | **T6** | 缓冲：`crossbeam_channel::bounded(10)`，每块 2048 帧（约 46 ms，合计约 460 ms）；解码端 `send_timeout(50ms)` 轮询取消 |
 | **T7** | 线程：UI / 扫描 / 播放（含解码）/ 输出（sink 内部）/ 持久化，共 5 条；关停协议见 `architecture.md` §7 |
-| **T8** | 字体：运行时 mmap `C:\Windows\Fonts\msyh.ttc`（`memmap2`），`FontData` 持有 mmap 切片；失败回退内置 Noto 子集；图集上限 4 MB，超限清空重建 |
+| **T8** | 字体：运行时用 `memmap2` 映射 `C:\Windows\Fonts\msyh.ttc`，经 `FontData::from_blob(Arc<Mmap>, 0)` 零拷贝注册（实测私有内存增量 0.0 MB，图集 16384×32 ≈ 2 MB）；缺失时回退 egui 默认字体并告警（中文会方框）。**不打包第三方字体**（授权与体积都不划算） |
 | **T9** | 持久化拆两个 repo：`LibraryRepo`（变更驱动，防抖 500 ms）与 `StateRepo`（退出/切歌/暂停，节流 2 s）；由独立 persist 线程写 |
 | **T10** | 扫描：`ScanSession` + `ScanId` + 按文件夹差集；同一时刻仅一个会话，新请求取消旧的；`Finished{ok:false}` 不参与差集 |
 | **T11** | 坏文件一律入库一行：ID3 坏 → `MetaUnreadable`；首帧解不出 → `DecodeFailed`；duration 未知 → `None` 显示 `--:--`；双击非 `None` 的 problem 行不播放并提示 |
@@ -107,7 +107,8 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | **T17** | ID3 损坏导致 symphonia 整体 probe 失败 → 用 `SkipId3Source`（解析 10 字节头 + syncsafe 长度，跳过标签）重试一次；仍失败 → `DecodeFailed` |
 | **T18** | 单实例：`Local\` 互斥体（per data dir）；第一实例把 `{pid, hwnd, started_at}` 原子写入 `data/instance.json`；第二实例 `SendMessageTimeoutW(hwnd, WM_APP_ACTIVATE, …, 500ms)`，失败重试 10×100 ms；仍失败则正常启动；收到消息后 `SetForegroundWindow`，失败则 `FlashWindowEx`（不承诺置顶） |
 | **T19** | 数据目录：`MUSIC_DATA_DIR`（相对 → 相对 exe 目录）→ `<exe>\data` → `%LOCALAPPDATA%\music-rust\data`，第一个可写者胜出；全失败 → 只读模式（可播放、不保存，状态栏常驻提示） |
-| **T20** | 覆盖率：workspace 全量 `cargo llvm-cov --workspace --all-targets`；测试代码移出 `src`（放 `tests/`）以免自我覆盖；排除表见 `testing.md` §2 |
+| **T20** | 覆盖率：workspace 全量 `cargo llvm-cov --workspace --all-targets`；测试代码放 `src/**/tests.rs` 并由文件名正则排除，避免自我覆盖；排除表见 `testing.md` §2 |
+| **T21** | UI 测试用 `egui_kittest` 的交互与无障碍查询，**不用图像快照**（快照渲染器需要 `wgpu` feature，实测会 panic，且带来 260 MB 级内存与跨机器不确定）；视觉检查靠真实进程离屏 `PrintWindow` 截图人工审阅 |
 
 ## 4. 关键规则
 
@@ -149,8 +150,9 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 
 ## 5. 数字口径
 
-- 内存：`33.9 MB` 等数字来自 v1 探查，测量窗口为 **1143×797**（离屏 winit 1.25 缩放），**不是**规格的 900×600；仅作量级参考，不作为基线。正式基线在 `docs/memory-log.md`，由 `tools/mem-baseline.ps1` 在 900×600、Release、空闲机器上生成。
-- 性能：55 fps / 150 ms / 100 ms 三项的测法见 `testing.md` §7；不达标即回归。
+- 内存：只认 `PROCESS_MEMORY_COUNTERS_EX2.PrivateWorkingSetSize`（任务管理器“内存(专用工作集)”同源）。探查程序（egui 0.37、1143×797、5000 行、约 200 个汉字）实测 **43.7 MB**；同一进程的提交量是 60.4 MB、总工作集 88.7 MB——三者不可混用。规格的 900×600 目标应低于 43.7，但必须以 `docs/memory-log.md` 的首次基线为准。
+- 预算余量只有约 6 MB：任何新增依赖、字体图集膨胀、图片缓存都会吃掉它。缓解顺序：缩窗口 → 减少常驻字形 → 关 accesskit → 才考虑放宽预算。
+- 性能：55 fps / 150 ms / 100 ms 三项的测法见 `testing.md` §8；不达标即回归。
 - 估算不进入合计：`architecture.md` §8 的表分“实测”与“估算”两列。
 
 ## 6. 被否方案

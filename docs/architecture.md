@@ -19,7 +19,7 @@ music-app         egui 界面 + 装配 + 线程驱动（bin: music-rust）
 | `music-core` | `serde`(derive)、`serde_json`、`thiserror`、`walkdir`、`crossbeam-channel`、`tracing`、`unicode-normalization` | `tempfile`、`proptest` |
 | `music-codec` | `music-core`、`symphonia`、`id3`、`thiserror` | `tempfile` |
 | `music-platform` | `music-core`、`windows`、`memmap2`、`tracing` | `tempfile` |
-| `music-app` | 上述三个、`eframe`、`egui`、`egui_extras`、`crossbeam-channel`、`serde`、`serde_json`、`tracing` | `egui_kittest`、`insta`、`tempfile` |
+| `music-app` | 上述三个、`eframe`、`egui`、`egui_extras`、`crossbeam-channel`、`serde`、`serde_json`、`tracing` | `egui_kittest`、`tempfile` |
 
 **强制手段**：`music-app/tests/dep_guard.rs` 调用 `cargo metadata`，断言 `music-core` 的依赖集合 ⊆ 白名单、workspace 内没有两份 `egui`。违反即测试失败（不依赖 cargo-deny 的额外安装）。
 
@@ -57,10 +57,9 @@ windows = { version = "0.62", features = [
 ] }
 memmap2 = "0.9"
 eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
-egui = "0.37"
+egui = { version = "0.37", features = ["default_fonts"] }
 egui_extras = "0.37"
-egui_kittest = "0.37"
-insta = "1"
+egui_kittest = { version = "0.37", features = ["eframe"] }
 ```
 
 `rust-toolchain.toml`：
@@ -74,6 +73,15 @@ targets = ["x86_64-pc-windows-msvc"]
 
 `rustfmt.toml`：`edition = "2021"`、`max_width = 100`。
 `Cargo.lock` 入仓；CI/verify 第一条命令 `cargo metadata --locked`。
+
+### 1.3 egui 0.37 的 API 事实（实测，写代码前先读）
+
+- `eframe::App` **没有 `update`**，唯一必填方法是 `fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame)`；另有可选的 `fn logic(&mut self, ctx: &Context, frame: &mut Frame)` 与 `fn on_exit(&mut self, gl: Option<&glow::Context>)`。
+- `SidePanel` / `TopBottomPanel` **已不存在**：用 `egui::Panel::left(id).exact_size(160.0).frame(f).show(ui, |ui| …)`、`Panel::top(..)`、`Panel::bottom(..)`；`CentralPanel` 用 `no_frame()` / `default_margins()`。
+- `FontData::from_blob(Arc<dyn AsRef<[u8]> + Send + Sync>, index)` 可零拷贝持有 `memmap2::Mmap`；`from_owned` 会复制 19 MB。
+- `TableBuilder` 在 0.37 仍虚拟化（`body.rows(40.0, 5000, …)` 只布局可见行，实测 0.31 ms/帧）；但 `TableRow::response()` 只是各单元格响应的并集，单元格必须 `Sense::click()` 才能触发整行点击。
+- `dropped_files` 已改为 `Vec<Arc<dyn DroppedFile>>`，字段变方法：`f.path() -> &Path`、`f.bytes()`；`hovered_files` 每帧都触发，需要去重。
+- egui 0.37 的字体图集是 16384×32 的条带（约 200 个汉字字形 ≈ 2 MB），不是 2048²。
 
 ## 2. 模块地图
 
@@ -452,18 +460,19 @@ UI ──SaveRequest──► 持久化线程(防抖, Library/State 两个文件
 
 ## 8. 内存预算
 
+口径：`PROCESS_MEMORY_COUNTERS_EX2.PrivateWorkingSetSize`（与任务管理器“内存(专用工作集)”同源）。
+
 | 项 | 值 | 来源 |
 |---|---|---|
-| egui/glow 空窗（1143×797） | 30.5 MB | 实测，v1 探查 |
-| + 5000 行中文列表 | 33.9 MB | 实测，同上 |
-| 字体图集（追加） | +2 MB（上限 4 MB） | 估算 |
+| egui 0.37 完整探查程序（1143×797、5000 行、约 200 个汉字字形、含 2 MB 字体图集） | **43.7 MB** | 实测 2026-11-30 |
+| 同一进程的提交量 / 总工作集 | 60.4 / 88.7 MB | 实测，**不是**门禁口径 |
 | 曲库模型 5000 条 | +1.5 MB | 估算 |
-| 音频块 + 队列（460 ms） | +0.2 MB | 计算 |
+| 音频块 + 队列（约 460 ms） | +0.2 MB | 计算 |
 | 保存瞬态（tmp + 旧 + bak） | +4.5 MB | 估算 |
-| **稳态合计（900×600 目标）** | **待 `docs/memory-log.md` 首次基线** | 门禁 50 MB |
+| **稳态合计（900×600 目标）** | **待首次基线** | 门禁 50 MB |
 | **峰值** | 待测 | 门禁 80 MB |
 
-估算不进入合计。首次基线由 `tools/mem-baseline.ps1` 在 900×600 下生成，在此之前任何数字都标注“参考”。
+结论：50 MB 只剩约 6 MB 余量，属于**紧**而**可行**。若首次基线 > 50 MB，按以下顺序减：窗口回到 900×600 → 关闭 `accesskit` → 减少常驻字形 → 再考虑与用户重谈预算。估算不进入合计。
 
 ## 9. 持久化
 
