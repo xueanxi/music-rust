@@ -27,8 +27,9 @@ cargo llvm-cov report --json --summary-only > target/coverage.json
 - 全局：`--fail-under-lines 90` 作为粗闸（实测该参数只做聚合判断，不支持分支覆盖——stable 上分支数据永远是 0）。
 - **逐文件 100% 由 `tools/coverage.ps1` 的正向白名单实现**：脚本直接解析 lcov 的 `SF:`/`DA:`，路径做 `\`→`/` 归一与大小写不敏感匹配，白名单文件若在 lcov 中找不到记录直接失败（防重命名后静默漏检）。
 - **不要依赖 `--ignore-filename-regex` 做门禁**：它匹配的是反斜杠原始路径，`core/src` 这类写法会静默不匹配（fail-open，危险方向）。正则只用于给人看的汇总表。
-- 白名单：`model.rs`、`timeline.rs`、`volume.rs`、`library/mod.rs`、`queue/mod.rs`、`player/mod.rs`、`scan/mod.rs`、`repo/mod.rs`。每个文件配表驱动用例清单（用例名 ↔ 分支）。
-- 不白名单：`ports.rs`（只有签名）、`error.rs`（只有 derive）、`ui/*.rs`（渲染代码行数虚高，靠 kittest 交互覆盖）。
+- 白名单：`timeline.rs`、`volume.rs`、`library/mod.rs`、`queue/mod.rs`、`player/mod.rs`、`scan/mod.rs`、`repo/mod.rs`。每个文件配表驱动用例清单（用例名 ↔ 分支）。
+- `model.rs` **不在**白名单：它只有结构体与 derive，llvm-cov 不产生可执行行记录（首次门禁实测 `MISSING`）；其契约由 `tests/contract.rs` 的精确字符串 golden 保证。
+- 不白名单：`ports.rs`（只有签名）、`model.rs`/`error.rs`（只有 derive）、`ui/*.rs`（渲染代码行数虚高，靠 kittest 交互覆盖）。
 - `tools/coverage-exclude.txt` 只允许：`music-app/src/{main,wiring,playback_thread,persist_thread}.rs`、`music-platform/src/{window,single_instance,dialog,font}.rs`、`music-platform/src/audio/wasapi.rs`；这些由桌面会话的 E2E 覆盖，不计入 CI 数字。
 - 基线：`tools/coverage-baseline.json` 入仓；全局下降 > 0.5% 失败。
 - 所有覆盖率命令必须 `--workspace`，不允许只跑单个 crate。
