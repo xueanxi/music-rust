@@ -1,0 +1,74 @@
+[workspace]
+members = [
+    "crates/music-core",
+    "crates/music-codec",
+    "crates/music-platform",
+    "crates/music-app",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100"
+
+[workspace.dependencies]
+music-core = { path = "crates/music-core" }
+music-codec = { path = "crates/music-codec" }
+music-platform = { path = "crates/music-platform" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+walkdir = "2.5"
+crossbeam-channel = "0.5"
+tracing = "0.1"
+tracing-appender = "0.2"
+unicode-normalization = "0.1"
+tempfile = "3"
+proptest = "1"
+
+symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "id3v2", "id3v1"] }
+id3 = "1.17"
+
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_Media_Audio",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Dwm",
+] }
+memmap2 = "0.9"
+
+eframe = { version = "0.37", default-features = false, features = [
+    "glow",
+    "default_fonts",
+    "accesskit",
+    "clipboard",
+    "links",
+    "system_fonts",
+] }
+egui = "0.37"
+egui_extras = "0.37"
+egui_kittest = { version = "0.37", features = ["snapshot", "eframe"] }
+insta = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
