@@ -2,10 +2,11 @@
 //!
 //! `egui::Modal` gives the semi-transparent backdrop and blocks input to the
 //! shell behind it. Both dialogs are 360 wide, `#2A2A2C`, radius 8, buttons
-//! right-aligned with the primary action in the accent colour.
+//! right-aligned; the primary action is accent-coloured, except deletion,
+//! which uses the danger red.
 
 use egui::{Align, Button, Context, Id, Key, Layout, Modal, RichText, Ui};
-use music_core::FolderId;
+use music_core::{FolderId, TrackId};
 
 use super::theme;
 
@@ -18,6 +19,10 @@ pub enum Dialog {
     },
     CleanMissing {
         count: usize,
+    },
+    DeleteTrack {
+        id: TrackId,
+        title: String,
     },
 }
 
@@ -32,6 +37,7 @@ impl Dialog {
         match self {
             Self::RemoveFolder { .. } => "移除文件夹",
             Self::CleanMissing { .. } => "清理失效项",
+            Self::DeleteTrack { .. } => "删除歌曲",
         }
     }
 
@@ -39,6 +45,7 @@ impl Dialog {
         match self {
             Self::RemoveFolder { .. } => "移除",
             Self::CleanMissing { .. } => "清理",
+            Self::DeleteTrack { .. } => "删除",
         }
     }
 }
@@ -68,7 +75,12 @@ pub fn show(ctx: &Context, dialog: &mut Option<Dialog>) -> Option<DialogAction> 
                 body(ui, &current);
                 ui.add_space(theme::GAP_L);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if primary_button(ui, current.confirm_label()).clicked() {
+                    let color = if matches!(current, Dialog::DeleteTrack { .. }) {
+                        theme::DANGER
+                    } else {
+                        theme::ACCENT
+                    };
+                    if primary_button(ui, current.confirm_label(), color).clicked() {
                         action = Some(DialogAction::Confirm);
                     }
                     if ui
@@ -112,6 +124,10 @@ fn body(ui: &mut Ui, dialog: &Dialog) {
             ),
             "磁盘文件不会被删除。",
         ),
+        Dialog::DeleteTrack { title, .. } => (
+            format!("将从磁盘删除《{title}》，并从曲库、收藏和播放队列中移除。"),
+            "文件会被永久删除，无法恢复。",
+        ),
     };
     ui.add(
         egui::Label::new(
@@ -132,9 +148,9 @@ fn body(ui: &mut Ui, dialog: &Dialog) {
     );
 }
 
-fn primary_button(ui: &mut Ui, label: &str) -> egui::Response {
+fn primary_button(ui: &mut Ui, label: &str, color: egui::Color32) -> egui::Response {
     let button = Button::new(RichText::new(label).color(egui::Color32::WHITE))
-        .fill(theme::ACCENT)
+        .fill(color)
         .min_size(egui::vec2(64.0, theme::CONTROL_H))
         .corner_radius(egui::CornerRadius::same(theme::CORNER as u8));
     ui.add(button)

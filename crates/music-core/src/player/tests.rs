@@ -280,6 +280,69 @@ fn volume_and_mute_update_the_transport_gain() {
 }
 
 #[test]
+fn delete_track_releases_the_current_decoder_and_removes_only_that_id() {
+    let mut rig = Rig::new(&["a", "b", "c"]);
+    let id = TrackId("a".into());
+    let events = rig.apply(Command::DeleteTrack { id: id.clone() });
+
+    assert_eq!(
+        rig.transport.closes, 1,
+        "deleting the current track must close it"
+    );
+    assert!(has_state(&events, PlaybackState::Idle));
+    assert!(events.contains(&PlaybackEvent::TrackDeleted { id: id.clone() }));
+    assert!(events.contains(&PlaybackEvent::QueueChanged {
+        len: 2,
+        current: Some(0)
+    }));
+    assert_eq!(rig.player.queue().len(), 2);
+    assert_eq!(rig.player.current_id().map(|id| id.0.as_str()), Some("b"));
+
+    // The closed decoder is replaced when playback starts again.
+    let resumed = rig.apply(Command::Play);
+    assert!(has_state(&resumed, PlaybackState::Playing));
+    assert_eq!(
+        rig.transport
+            .opens
+            .last()
+            .map(|path| path.to_string_lossy().into_owned()),
+        Some(r"C:\Music\b.mp3".to_owned())
+    );
+
+    // A non-current entry disappears without disturbing playback or closing it.
+    let closes_before = rig.transport.closes;
+    let removed = rig.apply(Command::DeleteTrack {
+        id: TrackId("c".into()),
+    });
+    assert_eq!(rig.transport.closes, closes_before);
+    assert!(removed.contains(&PlaybackEvent::TrackDeleted {
+        id: TrackId("c".into())
+    }));
+    assert_eq!(rig.player.current_id().map(|id| id.0.as_str()), Some("b"));
+
+    // Removing the last item clears the queue and current id.
+    let last = rig.apply(Command::DeleteTrack {
+        id: TrackId("b".into()),
+    });
+    assert!(has_state(&last, PlaybackState::Idle));
+    assert_eq!(rig.player.current_id(), None);
+    assert!(rig.player.queue().is_empty());
+    assert_eq!(rig.transport.closes, closes_before + 1);
+
+    // Deleting an id that is not queued still acknowledges so the backend can
+    // delete a library-only file.
+    let orphan = rig.apply(Command::DeleteTrack {
+        id: TrackId("z".into()),
+    });
+    assert_eq!(
+        orphan,
+        vec![PlaybackEvent::TrackDeleted {
+            id: TrackId("z".into())
+        }]
+    );
+}
+
+#[test]
 fn queue_move_and_remove_keep_the_current_item_and_emit_queue_changes() {
     let mut rig = Rig::new(&["a", "b", "c"]);
     let moved = rig.apply(Command::QueueMove { from: 0, to: 2 });

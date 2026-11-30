@@ -535,6 +535,13 @@ mod tests {
 
     #[test]
     fn library_commands_are_routed_to_the_backend_not_the_player() {
+        let delete = Command::DeleteTrack {
+            id: music_core::TrackId("song".to_owned()),
+        };
+        assert!(matches!(
+            route(delete.clone()).as_slice(),
+            [Routed::Playback(Command::DeleteTrack { .. })]
+        ));
         assert!(matches!(
             route(Command::RescanAll).as_slice(),
             [Routed::Library(HostRequest::RescanAll)]

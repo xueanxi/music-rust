@@ -74,6 +74,7 @@ pub enum TableAction {
     Select(usize),
     Activate(usize),
     ToggleFavorite(usize),
+    Delete(usize),
 }
 
 #[derive(Default)]
@@ -134,7 +135,8 @@ pub fn show(
         .column(Column::exact(40.0))
         .column(Column::remainder().at_least(200.0).clip(true))
         .column(Column::exact(200.0).clip(true))
-        .column(Column::exact(64.0));
+        .column(Column::exact(64.0))
+        .column(Column::exact(32.0));
     if let Some(row) = scroll_to {
         table = table.scroll_to_row(row, Some(Align::Center));
     }
@@ -162,6 +164,7 @@ pub fn show(
                     }
                 });
             });
+            header.col(|_ui| {});
         })
         .body(|body| {
             body.rows(theme::ROW_H, rows.len(), |mut table_row| {
@@ -238,6 +241,13 @@ pub fn show(
                             .selectable(false),
                         );
                     });
+                });
+
+                // 5 — delete from disk (confirmed by the dialog).
+                table_row.col(|ui| {
+                    if trash(ui, item.title).clicked() {
+                        action = Some(TableAction::Delete(index));
+                    }
                 });
 
                 let response = table_row.response();
@@ -346,6 +356,31 @@ fn heart(ui: &mut Ui, filled: bool) -> Response {
     paint_heart(ui.painter(), rect.center(), color, filled);
     let name = if filled { "取消收藏" } else { "收藏" };
     response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, name));
+    response
+}
+
+/// Painted trash can; the accessible name carries the track title so each
+/// row's action is distinguishable to kittest/UIA.
+fn trash(ui: &mut Ui, title: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
+    let color = if response.hovered() {
+        theme::DANGER
+    } else {
+        theme::TEXT_WEAK
+    };
+    let painter = ui.painter();
+    let center = rect.center();
+    let body = egui::Rect::from_min_max(center + vec2(-4.0, -3.0), center + vec2(4.0, 7.0));
+    painter.rect_filled(body, 1.0, color);
+    painter.line_segment(
+        [center + vec2(-6.0, -4.5), center + vec2(6.0, -4.5)],
+        Stroke::new(1.6, color),
+    );
+    painter.line_segment(
+        [center + vec2(-2.0, -7.0), center + vec2(2.0, -7.0)],
+        Stroke::new(1.6, color),
+    );
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, format!("删除 {title}")));
     response
 }
 

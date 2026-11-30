@@ -109,8 +109,9 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | **T19** | 数据目录：`MUSIC_DATA_DIR`（相对 → 相对 exe 目录）→ `<exe>\data` → `%LOCALAPPDATA%\music-rust\data`，第一个可写者胜出；全失败 → 只读模式（可播放、不保存，状态栏常驻提示） |
 | **T20** | 覆盖率：workspace 全量 `cargo llvm-cov --workspace --all-targets`；测试代码放 `src/**/tests.rs` 并由文件名正则排除，避免自我覆盖；排除表见 `testing.md` §2 |
 | **T21** | UI 测试用 `egui_kittest` 的交互与无障碍查询，**不用图像快照**（快照渲染器需要 `wgpu` feature，实测会 panic，且带来 260 MB 级内存与跨机器不确定）；视觉检查靠真实进程离屏 `PrintWindow` 截图人工审阅 |
-| **T23** | WMA：解码走 Windows Media Foundation `IMFSourceReader`（`wav`/`pcm` 不引入第三方库），输出 16-bit PCM 后转 f32；ASF 头由 `music-codec/src/asf.rs` 解析，扫描不碰 COM；`MFStartup` 进程一次、SourceReader 只在播放线程（MTA）创建；seek 后按首包时间戳丢弃到目标位置；`music-platform/src/wma.rs` 属桌面 glue，排除覆盖率统计，由 5 个解码测试 + WMA E2E 覆盖 |
 | **T22** | WAV：解码复用 `SymphoniaSource`（`wav`+`pcm` feature），只换 probe hint；时长读 `data` 大小与 `byte_rate`，不解码；扫描扩展名由 `SourceFactory::extensions` 汇总后注入 `FsWalker`/`ThreadedScanner`，`music-core` 不出现任何格式名 |
+| **T23** | WMA：解码走 Windows Media Foundation `IMFSourceReader`（`wav`/`pcm` 不引入第三方库），输出 16-bit PCM 后转 f32；ASF 头由 `music-codec/src/asf.rs` 解析，扫描不碰 COM；`MFStartup` 进程一次、SourceReader 只在播放线程（MTA）创建；seek 后按首包时间戳丢弃到目标位置；`music-platform/src/wma.rs` 属桌面 glue，排除覆盖率统计，由 5 个解码测试 + WMA E2E 覆盖 |
+| **T24** | 删除歌曲：行尾垃圾桶 → 二次确认（危险红）→ `Command::DeleteTrack`；播放线程先 `Transport::close()` 释放文件句柄，再从队列移除并回 `TrackDeleted`；backend 收到 ack 后 `remove_file`、删曲库/收藏并保存。当前曲目删除后停在 Idle，不自动跳下一首；删除失败（权限/占用）保留曲库行并提示，避免“列表没了文件还在” |
 
 
 ## 4. 关键规则
@@ -182,4 +183,5 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | 双进程写库 | `Local\` 互斥体 + `instance.json` 激活 |
 | WMA 依赖系统 Media Foundation（Windows N 版需媒体功能包） | 缺失时 `WmaSource` 返回不支持格式，MP3/WAV 不受影响；不打包第三方解码器 |
 | WAV `LIST/INFO` 编码不统一 | 按 UTF-8 lossy 读取；乱码只影响标题/艺术家，不影响播放与时长；MP3 ID3 走 `id3` 编码处理，不受影响 |
+| 删除时文件被占用/只读 | 当前曲目先关闭解码器；仍失败则保留曲库行并提示系统错误，队列可能已移除，用户可重试或手动处理 |
 | 覆盖率被 `#[cfg(test)]` 刷分 | 测试代码移出 `src`；`--ignore-filename-regex` 只排 `tests/` 与生成代码 |

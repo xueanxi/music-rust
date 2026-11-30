@@ -24,6 +24,8 @@ pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xF2, 0xF2, 0xF7);
 pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(0xA1, 0xA1, 0xA6);
 pub const TEXT_WEAK: Color32 = Color32::from_rgb(0x8E, 0x8E, 0x93);
 pub const ACCENT: Color32 = Color32::from_rgb(0x0A, 0x84, 0xFF);
+/// Destructive action (delete confirm).
+pub const DANGER: Color32 = Color32::from_rgb(0xFF, 0x45, 0x3A);
 pub const TEXT_MISSING: Color32 = Color32::from_rgb(0x5A, 0x5A, 0x5E);
 pub const TOAST_BG: Color32 = Color32::from_rgb(0x2A, 0x2A, 0x2C);
 /// Same value as [`TOAST_BG`]; used for dialogs (§4.2).

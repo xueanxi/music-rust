@@ -91,7 +91,7 @@ E1 断言 `row_count == 13`，逐行比对 title/artist/problem；时长由 code
 - `Harness::new_eframe` 驱动真实 `App`；依赖注入：`MemoryRepo`、`FakeTransport`、`NullSink`、`FixedClock`、系统字体（mmap，与生产一致）。
 - **`egui` 依赖必须显式开 `default_fonts`**：`egui_kittest` 会把 egui 以 `default-features = false` 拉进来，缺这个 feature 时所有测试 panic “No glyph for 'p' … Installed fonts: []”。
 - 用 `Harness::new_ui_state(|ui, app: &mut App| app.ui(ui), App::new())` 才能拿到 `harness.state()`；`Harness::new_ui` 返回 `Harness<()>`，断不到状态。
-- 覆盖：三视图空态、13 行列表、搜索过滤/无结果、排序切换、选中/双击播放、收藏、文件夹 popover、两个确认对话框、缺失行、文本框中按空格不切歌、行高与列宽（读节点矩形）、音量拖动、定位当前歌曲（切队列并滚动到当前行）。
+- 覆盖：三视图空态、13 行列表、搜索过滤/无结果、排序切换、选中/双击播放、收藏、文件夹 popover、两个确认对话框、缺失行、文本框中按空格不切歌、行高与列宽（读节点矩形）、音量拖动、定位当前歌曲（切队列并滚动到当前行）、删除确认与三视图垃圾桶。
 - **不做图像快照**：egui 0.37 的 `kittest` 快照渲染器需要 `wgpu` feature（实测缺它会 panic "No default renderer available"），而 wgpu 会引入 260 MB 级内存与大量编译时间；跨机器字体版本差异也让像素基线不可靠。
 - 视觉检查用真实进程的离屏 `PrintWindow` 截图（glow 后端实测可截、非黑屏），产物落 `target/screenshots/`，只作人工审阅，不进 CI 门禁。
 - kittest 注意：只有可见行在树里；相同文案可能出现两次（sizing pass），点击用 `get_all_by_label().next()`，只判断存在性用 `query_all_by_label`（`get_all` 在零匹配时会 panic）；`Harness::run()` 在应用无条件 `request_repaint()` 时会 `ExceededMaxSteps`，测试构建需关闭该行为。
@@ -111,6 +111,8 @@ for each scenario:
   校验 window_rect.right < 0（绝不出现屏幕）
   PostMessageW(hwnd, WM_CLOSE) → 等待退出 ≤20 s，exit code 0
 ```
+
+**串行**：全局单实例互斥体是 per user 的，六条 E2E 在默认 `cargo test --workspace` 的并行 libtest 下会互相抢占。`e2e.rs` 用进程内 `E2E_LOCK` 串行化；`-E2E` 另外传 `--test-threads=1`。
 
 **焦点安全**：仅“放在屏幕外”并不等于不抢焦点——创建可见窗口本身会激活它。E2E 模式下：
 1. `ViewportBuilder::with_position(-3000,0)` 创建，窗口从第一帧起就在屏幕外；

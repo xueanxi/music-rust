@@ -146,11 +146,12 @@ fn run(
         for command in batch {
             let shutdown = matches!(command, Command::Shutdown);
             let emitted = core.apply(command, transport.as_mut());
-            forward(emitted, &events, &mut deferred);
-            // Some commands (repeat/shuffle) only change the shared snapshot,
-            // so publish after every command; it locks only when something
-            // changed. Volume/mute also have an explicit event for the UI.
+            // Publish before forwarding: `sync_player` reads the snapshot when
+            // it handles QueueChanged, so it must already see the new queue.
+            // Some commands only change the snapshot; this locks only when
+            // something changed.
             publish_state(&core, &state, &mut last_state);
+            forward(emitted, &events, &mut deferred);
             if shutdown {
                 stop = true;
                 break;
@@ -258,6 +259,7 @@ fn is_critical(event: &PlaybackEvent) -> bool {
     matches!(
         event,
         PlaybackEvent::TrackFailed { .. }
+            | PlaybackEvent::TrackDeleted { .. }
             | PlaybackEvent::State(PlaybackState::Error)
             | PlaybackEvent::Audio(AudioEvent::DeviceInvalidated)
             | PlaybackEvent::Audio(AudioEvent::Closed)

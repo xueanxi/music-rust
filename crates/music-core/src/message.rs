@@ -13,7 +13,10 @@ pub struct ScanId(pub u64);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
-    SetQueue { items: Vec<TrackId>, start: usize },
+    SetQueue {
+        items: Vec<TrackId>,
+        start: usize,
+    },
     Play,
     Pause,
     Toggle,
@@ -25,8 +28,18 @@ pub enum Command {
     ToggleMute,
     SetRepeat(RepeatMode),
     SetShuffle(bool),
-    QueueMove { from: usize, to: usize },
-    QueueRemove { index: usize },
+    /// Remove `id` from the queue and release its decoder; the backend deletes
+    /// the library row and the file after the `TrackDeleted` acknowledgement.
+    DeleteTrack {
+        id: TrackId,
+    },
+    QueueMove {
+        from: usize,
+        to: usize,
+    },
+    QueueRemove {
+        index: usize,
+    },
     ImportFolders(Vec<PathBuf>),
     RemoveFolder(FolderId),
     RescanAll,
@@ -56,6 +69,11 @@ pub enum PlaybackEvent {
         problem: TrackProblem,
     },
     Audio(AudioEvent),
+    /// Acknowledgement that `DeleteTrack` removed the queue entry and closed
+    /// the decoder, so the file is no longer locked.
+    TrackDeleted {
+        id: TrackId,
+    },
     QueueChanged {
         len: usize,
         current: Option<usize>,

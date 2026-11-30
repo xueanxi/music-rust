@@ -79,6 +79,7 @@ pub struct FakeTransport {
     pub seeks: Vec<Duration>,
     pub fail_seek: bool,
     pub flushes: usize,
+    pub closes: usize,
     pub gains: Vec<f32>,
     pub position: Duration,
     pub paused: bool,
@@ -202,6 +203,10 @@ impl Transport for FakeTransport {
 
     fn poll_event(&mut self) -> Option<AudioEvent> {
         self.events.pop_front()
+    }
+
+    fn close(&mut self) {
+        self.closes += 1;
     }
 }
 

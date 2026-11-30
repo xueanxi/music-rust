@@ -420,6 +420,7 @@ pub enum Command {
     Seek(Duration),
     SetVolume(u8), ToggleMute,
     SetRepeat(RepeatMode), SetShuffle(bool),
+    DeleteTrack { id: TrackId },
     QueueMove { from: usize, to: usize },
     QueueRemove { index: usize },
     ImportFolders(Vec<PathBuf>),
@@ -436,6 +437,7 @@ pub enum PlaybackEvent {
     Position { position_ms: u64, duration_ms: Option<u64> },
     TrackFailed { id: TrackId, problem: TrackProblem },
     Audio(AudioEvent),
+    TrackDeleted { id: TrackId },
     QueueChanged { len: usize, current: Option<usize> },
 }
 
@@ -498,7 +500,7 @@ UI ──SaveRequest──► 持久化线程(防抖, Library/State 两个文件
 | 通道 | 容量 | 策略 |
 |---|---|---|
 | `Command` | unbounded | 播放线程每轮 `try_recv` 排空；连续 `Seek` 只保留最后一个，但遇到非 Seek 命令必须保持顺序 |
-| `PlaybackEvent` | `bounded(256)` | UI 每帧排空；`TrackFailed` 等关键事件不允许丢 |
+| `PlaybackEvent` | `bounded(256)` | UI 每帧排空；`TrackFailed`、`TrackDeleted` 等关键事件不允许丢 |
 | `Position` | `Arc<AtomicU64>` | 覆盖写，无通道 |
 | `ScanMsg` | `bounded(512)` | 扫描线程 `send` 阻塞；UI 每帧最多消费 1 批（200 条） |
 | `SaveRequest` | `bounded(64)` | UI `try_send`；满则合并为 `Both` |

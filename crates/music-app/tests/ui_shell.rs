@@ -440,3 +440,59 @@ fn locate_without_a_current_track_keeps_the_view_and_toasts() {
     assert_eq!(harness.state().state().view, ViewKind::All);
     assert!(present(&harness, "当前没有正在播放的歌曲"));
 }
+
+#[test]
+fn trash_button_asks_before_deleting() {
+    let mut harness = harness();
+    harness.run();
+
+    click(&harness, "删除 晴天");
+    harness.run();
+    match &harness.state().state().dialog {
+        Some(music_app::ui::dialogs::Dialog::DeleteTrack { title, .. }) => {
+            assert_eq!(title, "晴天");
+        }
+        other => panic!("expected delete-track dialog, got {other:?}"),
+    }
+    assert!(
+        harness.state_mut().take_commands().is_empty(),
+        "opening the dialog must not delete anything"
+    );
+
+    click(&harness, "取消");
+    harness.run();
+    assert!(harness.state().state().dialog.is_none());
+
+    click(&harness, "删除 晴天");
+    harness.run();
+    click(&harness, "删除");
+    harness.run();
+    let commands = harness.state_mut().take_commands();
+    assert!(
+        matches!(commands.as_slice(), [Command::DeleteTrack { .. }]),
+        "confirming must emit exactly one DeleteTrack, got {commands:?}"
+    );
+}
+
+#[test]
+fn trash_button_is_present_in_all_three_views() {
+    let mut harness = harness_with(
+        App::new(
+            Box::new(FakeBackend::sample().with_favorite("晴天")),
+            UiState::default(),
+        ),
+        egui::vec2(900.0, 600.0),
+    );
+    harness.run();
+    assert!(present(&harness, "删除 晴天"), "all-songs view");
+
+    click(&harness, "收藏");
+    harness.run();
+    assert_eq!(harness.state().state().view, ViewKind::Favorites);
+    assert!(present(&harness, "删除 晴天"), "favorites view");
+
+    click(&harness, "播放队列");
+    harness.run();
+    assert_eq!(harness.state().state().view, ViewKind::Queue);
+    assert!(present(&harness, "删除 晴天"), "queue view");
+}

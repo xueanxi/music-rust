@@ -151,6 +151,13 @@ impl Library {
     }
 
     /// Toggle favorite state; newly favorited tracks go to the front.
+    /// Remove one track and its favorite entry. Returns whether it existed.
+    pub fn remove_track(&mut self, id: &TrackId) -> bool {
+        let existed = self.tracks.remove(id).is_some();
+        self.favorites.retain(|favorite| favorite != id);
+        existed
+    }
+
     pub fn toggle_favorite(&mut self, id: &TrackId) {
         if !self.tracks.contains_key(id) {
             return;

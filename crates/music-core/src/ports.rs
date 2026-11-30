@@ -53,6 +53,10 @@ pub trait Transport: Send {
     fn set_gain(&mut self, gain: f32);
     fn position(&self) -> Duration;
     fn poll_event(&mut self) -> Option<AudioEvent>;
+    /// Drop the open source and its file handle without touching the mixer.
+    /// `DeleteTrack` needs this on Windows: an open decoder keeps the file
+    /// locked. Default no-op so test doubles stay small.
+    fn close(&mut self) {}
     /// Final stop used by the playback thread on shutdown; default no-op so
     /// test doubles do not have to implement it.
     fn stop(&mut self) {}

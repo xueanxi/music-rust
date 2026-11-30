@@ -281,15 +281,14 @@ impl LiveBackend {
                 self.player.muted = *muted;
             }
             PlaybackEvent::QueueChanged { .. } | PlaybackEvent::TrackChanged { .. } => {
-                if let Ok(snapshot) = self.player_state.read() {
-                    self.player = snapshot.clone();
-                    self.queue = Queue::from_state(
-                        self.player.queue.clone(),
-                        self.player.current,
-                        self.player.repeat,
-                        self.player.shuffle,
-                    );
-                }
+                self.refresh_player_snapshot();
+            }
+            PlaybackEvent::TrackDeleted { id } => {
+                // Do not rely on QueueChanged surviving the event channel: the
+                // deletion must persist the post-removal queue even if that
+                // non-critical event was dropped.
+                self.refresh_player_snapshot();
+                self.delete_track(id);
             }
             PlaybackEvent::TrackFailed { id, problem } => {
                 let name = self
@@ -322,6 +321,43 @@ impl LiveBackend {
             }
             PlaybackEvent::State(_) | PlaybackEvent::Position { .. } => {}
         }
+    }
+
+    fn refresh_player_snapshot(&mut self) {
+        if let Ok(snapshot) = self.player_state.read() {
+            self.player = snapshot.clone();
+            self.queue = Queue::from_state(
+                self.player.queue.clone(),
+                self.player.current,
+                self.player.repeat,
+                self.player.shuffle,
+            );
+        }
+    }
+
+    /// The playback thread has closed the decoder; now the file can be
+    /// unlinked and the library row dropped. A locked/read-only file leaves
+    /// the row visible so the user can retry after fixing permissions.
+    fn delete_track(&mut self, id: &TrackId) {
+        let Some(track) = self.library.track(id) else {
+            return;
+        };
+        let path = std::path::PathBuf::from(&track.path);
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| track.title.clone());
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                self.message = Some(format!("删除失败：{name}（{error}）"));
+                return;
+            }
+        }
+        self.library.remove_track(id);
+        self.save(SaveRequest::Both);
+        self.message = Some(format!("已删除：{name}"));
     }
 
     fn poll_persist_errors(&mut self) {
@@ -462,6 +498,128 @@ mod tests {
             },
             maximized: false,
         }
+    }
+
+    fn backend_for(
+        library: Library,
+        player: PlayerState,
+        dir: &std::path::Path,
+    ) -> (LiveBackend, Sender<PlaybackEvent>) {
+        let (persist, persist_errors) = persist_thread::spawn(
+            JsonRepo::new(dir, music_platform::Win32Writer::default()),
+            Persisted::new(
+                LibraryFile {
+                    version: 1,
+                    folders: Vec::new(),
+                    tracks: Vec::new(),
+                    favorites: Vec::new(),
+                },
+                state_file(70, false),
+            ),
+        );
+        let (events, event_rx) = crossbeam_channel::bounded(8);
+        let (backend, _) = LiveBackend::new(
+            library,
+            player.clone(),
+            Arc::new(RwLock::new(player)),
+            Arc::new(AtomicU64::new(0)),
+            Arc::new(IdleScanner),
+            persist,
+            persist_errors,
+            event_rx,
+            "C:/tmp".to_owned(),
+        );
+        (backend, events)
+    }
+
+    fn track_at(id: &TrackId, path: &std::path::Path) -> music_core::Track {
+        music_core::Track {
+            id: id.clone(),
+            path: path.to_string_lossy().into_owned(),
+            title: "待删除".to_owned(),
+            artist: "测试".to_owned(),
+            album: String::new(),
+            duration_ms: Some(180_000),
+            problem: None,
+            added_seq: 1,
+        }
+    }
+
+    #[test]
+    fn track_deleted_event_unlinks_the_file_and_drops_library_and_favorite() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("gone.mp3");
+        std::fs::write(&file, b"not really audio").expect("fixture");
+        let id = TrackId("gone".to_owned());
+        let mut library = Library::new();
+        library.tracks.insert(id.clone(), track_at(&id, &file));
+        library.toggle_favorite(&id);
+        let player = PlayerState {
+            queue: vec![id.clone()],
+            current: Some(0),
+            repeat: RepeatMode::Off,
+            shuffle: false,
+            volume: 70,
+            muted: false,
+            position_ms: 0,
+        };
+        let (mut backend, events) = backend_for(library, player, dir.path());
+
+        events
+            .send(PlaybackEvent::TrackDeleted { id: id.clone() })
+            .expect("send delete ack");
+        backend.drain_events();
+
+        assert!(!file.exists(), "the file must be unlinked");
+        assert!(backend.library().track(&id).is_none());
+        assert!(!backend.library().favorites.contains(&id));
+        assert!(
+            backend
+                .message()
+                .is_some_and(|message| message.starts_with("已删除：")),
+            "message was {:?}",
+            backend.message()
+        );
+        assert!(backend.persist.shutdown(Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn a_failed_unlink_keeps_the_library_row_and_reports_the_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let blocked = dir.path().join("blocked");
+        std::fs::create_dir(&blocked).expect("directory");
+        let id = TrackId("blocked".to_owned());
+        let mut library = Library::new();
+        library.tracks.insert(id.clone(), track_at(&id, &blocked));
+        let player = PlayerState {
+            queue: Vec::new(),
+            current: None,
+            repeat: RepeatMode::Off,
+            shuffle: false,
+            volume: 70,
+            muted: false,
+            position_ms: 0,
+        };
+        let (mut backend, events) = backend_for(library, player, dir.path());
+
+        events
+            .send(PlaybackEvent::TrackDeleted { id: id.clone() })
+            .expect("send delete ack");
+        backend.drain_events();
+
+        assert!(
+            blocked.is_dir(),
+            "a directory must not be removed as a file"
+        );
+        assert!(backend.library().track(&id).is_some());
+        assert!(
+            backend
+                .message()
+                .is_some_and(|message| message.starts_with("删除失败：")),
+            "message was {:?}",
+            backend.message()
+        );
+        assert!(backend.persist.shutdown(Duration::from_secs(1)));
     }
 
     #[test]

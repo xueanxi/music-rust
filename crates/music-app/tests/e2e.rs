@@ -8,11 +8,23 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use music_core::{normalize_id, E2eSnapshot};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The app allows one instance per user via a global mutex, so process-level
+/// tests must not overlap when libtest runs them in parallel (the default
+/// `cargo test --workspace`). `-E2E` also passes `--test-threads=1`.
+static E2E_LOCK: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    E2E_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 struct Instance {
     child: Child,
@@ -186,6 +198,7 @@ fn scan_done(snapshot: &E2eSnapshot) -> bool {
 
 #[test]
 fn scan_imports_fixtures_and_persists_durations() {
+    let _serial = serial();
     let (_temp, dir) = seeded("scan");
     let mut app = spawn(&dir);
 
@@ -220,6 +233,7 @@ fn scan_imports_fixtures_and_persists_durations() {
 
 #[test]
 fn autoplay_starts_the_requested_row() {
+    let _serial = serial();
     // A single, long track: the 0.52 s fixtures advance to the next row before
     // the 100 ms snapshot can observe the first one.
     let temp = tempfile::tempdir().expect("tempdir");
@@ -298,6 +312,7 @@ fn write_wav_tone(path: &Path, rate: u32, seconds: u32) {
 
 #[test]
 fn wav_files_scan_play_and_persist_their_duration() {
+    let _serial = serial();
     let temp = tempfile::tempdir().expect("tempdir");
     let dir = temp.path().join("wavlib");
     let lib = dir.join("lib");
@@ -340,6 +355,7 @@ fn wav_files_scan_play_and_persist_their_duration() {
 
 #[test]
 fn wma_files_scan_play_and_persist_their_duration() {
+    let _serial = serial();
     let temp = tempfile::tempdir().expect("tempdir");
     let dir = temp.path().join("wmalib");
     let lib = dir.join("lib");
@@ -386,6 +402,7 @@ fn wma_files_scan_play_and_persist_their_duration() {
 
 #[test]
 fn second_instance_exits_and_leaves_the_first_running() {
+    let _serial = serial();
     let (_temp, dir) = seeded("single");
     let mut first = spawn(&dir);
     first.wait_for("first scan", scan_done);
@@ -410,6 +427,7 @@ fn second_instance_exits_and_leaves_the_first_running() {
 
 #[test]
 fn missing_folder_is_reported_but_the_app_stays_usable() {
+    let _serial = serial();
     let temp = tempfile::tempdir().expect("tempdir");
     let dir = temp.path().join("missing");
     fs::create_dir_all(dir.join("data")).expect("data");

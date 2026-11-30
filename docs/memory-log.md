@@ -45,3 +45,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/mem-baseline.ps1
 | 2026-11-30 12:47 | idle 900x600, 5000 rows, release, null sink | 48.05 | 52.95 | 40 |
 | 2026-11-30 14:58 | idle 900x600, 5000 rows | 47.62 | 50.5 | 40 |
 | 2026-11-30 15:15 | idle 900x600, 5000 rows | 48.14 | 51.02 | 40 |
+| 2026-11-30 15:54 | idle 900x600, 5000 rows | 48.52 | 51.4 | 40 |

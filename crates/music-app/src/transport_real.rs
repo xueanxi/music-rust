@@ -137,6 +137,13 @@ impl Transport for RealTransport {
         self.sink.poll_event()
     }
 
+    fn close(&mut self) {
+        // Dropping the source releases the decoder's file handle, which is what
+        // lets the UI delete the file it was just playing.
+        self.source = None;
+        self.spec = None;
+    }
+
     fn stop(&mut self) {
         self.sink.stop();
     }

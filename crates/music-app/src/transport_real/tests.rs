@@ -224,3 +224,49 @@ fn sink_events_are_polled_in_order() {
     assert_eq!(transport.poll_event(), Some(AudioEvent::DeviceInvalidated));
     assert_eq!(transport.poll_event(), None);
 }
+
+#[test]
+fn close_releases_the_decoder_file_handle() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("song.mp3");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/lib/01-qingtian.mp3"),
+        &path,
+    )
+    .expect("copy fixture");
+
+    let mut transport = RealTransport::new(
+        vec![Box::new(music_codec::Mp3Factory::new())],
+        Box::new(SinkHandle::default()),
+    );
+    transport.open(&path, None).expect("open fixture");
+    transport.close();
+    assert!(
+        transport.next_chunk(1024).is_err(),
+        "close must drop the source"
+    );
+    std::fs::remove_file(&path).expect("the file handle must be released");
+}
+
+#[test]
+fn close_releases_the_wma_file_handle() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("song.wma");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/wma/tone.wma"),
+        &path,
+    )
+    .expect("copy fixture");
+
+    let mut transport = RealTransport::new(
+        vec![Box::new(music_platform::WmaFactory::new())],
+        Box::new(SinkHandle::default()),
+    );
+    transport.open(&path, None).expect("open fixture");
+    transport.close();
+    assert!(
+        transport.next_chunk(1024).is_err(),
+        "close must drop the Media Foundation source"
+    );
+    std::fs::remove_file(&path).expect("the file handle must be released");
+}

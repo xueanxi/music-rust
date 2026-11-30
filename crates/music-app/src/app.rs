@@ -435,6 +435,9 @@ impl App {
                     Some(Dialog::CleanMissing { .. }) => {
                         commands.push(Command::CleanMissing);
                     }
+                    Some(Dialog::DeleteTrack { id, .. }) => {
+                        commands.push(Command::DeleteTrack { id });
+                    }
                     None => {}
                 }
             }
@@ -656,7 +659,8 @@ fn apply_table_action(
     let Some(row) = rows.get(match action {
         TableAction::Select(index)
         | TableAction::Activate(index)
-        | TableAction::ToggleFavorite(index) => index,
+        | TableAction::ToggleFavorite(index)
+        | TableAction::Delete(index) => index,
     }) else {
         return;
     };
@@ -668,6 +672,12 @@ fn apply_table_action(
             let next = !row.favorite;
             favorites.insert(row.id.clone(), next);
             requests.push(UiRequest::ToggleFavorite(row.id.clone()));
+        }
+        TableAction::Delete(_) => {
+            state.dialog = Some(Dialog::DeleteTrack {
+                id: row.id.clone(),
+                title: row.title.to_owned(),
+            });
         }
         TableAction::Activate(index) => {
             if row.missing {
@@ -862,6 +872,21 @@ impl FakeBackend {
         backend.player.position_ms = 0;
         backend.position = Duration::ZERO;
         backend
+    }
+
+    /// Mark the first track with `title` as a favorite so the Favorites view
+    /// has a row to exercise.
+    pub fn with_favorite(mut self, title: &str) -> Self {
+        let id = self
+            .library
+            .tracks
+            .values()
+            .find(|track| track.title == title)
+            .map(|track| track.id.clone());
+        if let Some(id) = id {
+            self.library.toggle_favorite(&id);
+        }
+        self
     }
 
     pub fn with_message(mut self, message: impl Into<String>) -> Self {

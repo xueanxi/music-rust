@@ -175,6 +175,29 @@ impl PlayerCore {
                     self.emit_queue(&mut events);
                 }
             }
+            Command::DeleteTrack { id } => {
+                let was_current = self.current.as_ref() == Some(&id);
+                let index = self.queue.items().iter().position(|item| item == &id);
+                if was_current {
+                    // Drop the decoder before the backend deletes the file:
+                    // Windows refuses to unlink a file with an open handle.
+                    transport.flush().ok();
+                    transport.close();
+                    self.pending = None;
+                    self.position = Duration::ZERO;
+                    self.last_position_at = None;
+                    self.duration = None;
+                }
+                if let Some(index) = index {
+                    self.queue.remove(index);
+                    self.emit_queue(&mut events);
+                }
+                if was_current {
+                    self.current = self.queue.current_id().cloned();
+                    self.enter_idle(&mut events);
+                }
+                events.push(PlaybackEvent::TrackDeleted { id });
+            }
             Command::QueueRemove { index } => {
                 let before = self.queue.current_id().cloned();
                 if self.queue.remove(index).is_some() {
