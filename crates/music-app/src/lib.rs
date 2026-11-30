@@ -12,6 +12,7 @@ pub mod app;
 pub mod backend;
 pub mod config;
 pub mod host;
+pub mod perf;
 pub mod persist_thread;
 pub mod playback_thread;
 pub mod scan_bridge;

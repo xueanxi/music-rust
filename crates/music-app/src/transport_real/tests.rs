@@ -155,6 +155,32 @@ fn seek_moves_the_source_and_flushes_the_sink_queue() {
 }
 
 #[test]
+fn position_after_seek_follows_media_time_not_the_device_clock() {
+    let factories: Vec<Box<dyn SourceFactory>> =
+        vec![Box::new(FakeSourceFactory::new(&["mp3"], spec(300), 3000))];
+    let (mut transport, sink) = transport(factories);
+    transport.open(Path::new("song.mp3"), None).expect("open");
+    assert_eq!(transport.position(), Duration::ZERO);
+
+    // 2 s of audio already played: the device clock keeps counting frames and
+    // cannot report the decoder's timestamp by itself.
+    sink.lock().position = Duration::from_secs(2);
+    transport.seek(Duration::from_secs(30)).expect("seek");
+    assert_eq!(
+        transport.position(),
+        Duration::from_secs(30),
+        "seek must rebase the playhead"
+    );
+
+    sink.lock().position = Duration::from_millis(2500);
+    assert_eq!(
+        transport.position(),
+        Duration::from_millis(30_500),
+        "playback continues from the seek target"
+    );
+}
+
+#[test]
 fn submit_flush_gain_position_events_and_controls_are_forwarded() {
     let factories: Vec<Box<dyn SourceFactory>> =
         vec![Box::new(FakeSourceFactory::new(&["mp3"], spec(1), 100))];

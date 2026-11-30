@@ -33,6 +33,9 @@ pub struct AppConfig {
     pub e2e_autoplay: Option<usize>,
     /// `MUSIC_LOG` filter, defaulting to [`DEFAULT_LOG_FILTER`].
     pub log_filter: String,
+    /// `MUSIC_PERF=1`: frame timings and playback latency in the log
+    /// (docs/testing.md §8). Off by default.
+    pub perf: bool,
     /// `MUSIC_NO_SINGLE_INSTANCE=1`, honoured only for a temp data directory.
     pub no_single_instance: bool,
 }
@@ -54,7 +57,10 @@ impl AppConfig {
     pub fn from_env_with(env: &dyn Fn(&str) -> Option<String>, host: &dyn ConfigHost) -> Self {
         let data_dir = resolve_data_dir(env, host);
         let e2e_dump = value(env, "MUSIC_E2E_DUMP").map(PathBuf::from);
-        let e2e_autoplay = if e2e_dump.is_some() {
+        let perf = value(env, "MUSIC_PERF").as_deref() == Some("1");
+        // `tools/perf.ps1` drives playback without the 100 ms snapshot writer,
+        // so autoplay must also be accepted in perf mode.
+        let e2e_autoplay = if e2e_dump.is_some() || perf {
             parse_autoplay(value(env, "MUSIC_E2E_AUTOPLAY").as_deref())
         } else {
             None
@@ -71,6 +77,7 @@ impl AppConfig {
             e2e_dump,
             e2e_autoplay,
             log_filter,
+            perf,
             no_single_instance,
         }
     }

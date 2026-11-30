@@ -12,6 +12,8 @@
       -Quick      metadata + fmt + clippy
       -Full       metadata + fmt + clippy + test + coverage
       -Coverage   coverage only
+      -E2E        the four process-level scenarios (music-app/tests/e2e.rs)
+      -Mem        desktop memory baseline (release, off-screen window)
 
 .EXIT CODES
     0  selected tier passed
@@ -22,7 +24,9 @@
 param(
     [switch]$Quick,
     [switch]$Full,
-    [switch]$Coverage
+    [switch]$Coverage,
+    [switch]$E2E,
+    [switch]$Mem
 )
 
 Set-StrictMode -Version 2.0
@@ -35,8 +39,10 @@ $modes = @()
 if ($Quick) { $modes += 'Quick' }
 if ($Full) { $modes += 'Full' }
 if ($Coverage) { $modes += 'Coverage' }
+if ($E2E) { $modes += 'E2E' }
+if ($Mem) { $modes += 'Mem' }
 if ($modes.Count -gt 1) {
-    Write-Host "error: choose at most one of -Quick, -Full, -Coverage (got: $($modes -join ', '))"
+    Write-Host "error: choose at most one of -Quick, -Full, -Coverage, -E2E, -Mem (got: $($modes -join ', '))"
     exit 2
 }
 
@@ -80,6 +86,8 @@ $runFmt = $modes.Count -eq 0 -or $Quick -or $Full
 $runClippy = $modes.Count -eq 0 -or $Quick -or $Full
 $runTests = $modes.Count -eq 0 -or $Full
 $runCoverage = $Full -or $Coverage
+$runE2E = $E2E
+$runMem = $Mem
 
 Push-Location $root
 try {
@@ -105,6 +113,40 @@ try {
         Write-Host '== test =='
         cargo test --workspace
         if ($LASTEXITCODE -ne 0) { throw 'tests failed' }
+    }
+
+    if ($runE2E) {
+        Write-Host '== e2e =='
+        cargo test -p music-app --test e2e -- --test-threads=1
+        if ($LASTEXITCODE -ne 0) { throw 'e2e failed' }
+    }
+
+    if ($runMem) {
+        Write-Host '== memory =='
+        $exe = Join-Path $root 'target/release/music-rust.exe'
+        if (-not (Test-Path -LiteralPath $exe)) {
+            throw "release binary missing: $exe (run: cargo build --release -p music-app)"
+        }
+        $memDir = Join-Path $root 'target/mem-data'
+        $library = Join-Path $memDir 'library.json'
+        if (-not (Test-Path -LiteralPath $library)) {
+            New-Item -ItemType Directory -Path $memDir -Force | Out-Null
+            $tracks = New-Object System.Collections.Generic.List[object]
+            for ($i = 0; $i -lt 5000; $i++) {
+                $path = "C:\perf	rack{0:D5}.mp3" -f $i
+                $tracks.Add([pscustomobject]@{
+                    id = $path.ToLowerInvariant(); path = $path; title = ("perf {0:D5}" -f $i)
+                    artist = 'perf'; album = 'perf'; duration_ms = 180000; problem = $null; added_seq = $i
+                })
+            }
+            $json = @{ version = 1; folders = @(); tracks = $tracks.ToArray(); favorites = @() } |
+                ConvertTo-Json -Depth 5 -Compress
+            [System.IO.File]::WriteAllText($library, $json)
+        }
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File `
+            (Join-Path $PSScriptRoot 'mem-baseline.ps1') -Exe $exe -DataDir $memDir `
+            -Label 'idle 900x600, 5000 rows'
+        if ($LASTEXITCODE -ne 0) { throw 'memory baseline failed' }
     }
 
     if ($runCoverage) {

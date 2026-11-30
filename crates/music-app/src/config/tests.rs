@@ -374,6 +374,18 @@ fn parse_edge_cases_are_rejected() {
         assert_eq!(config.e2e_autoplay, expected, "autoplay value {value:?}");
     }
 
+    let env = |key: &str| match key {
+        "MUSIC_PERF" => Some("1".to_owned()),
+        "MUSIC_E2E_AUTOPLAY" => Some("3".to_owned()),
+        _ => None,
+    };
+    let config = AppConfig::from_env_with(&env, &host);
+    assert_eq!(
+        config.e2e_autoplay,
+        Some(3),
+        "perf runs may autoplay without a snapshot file"
+    );
+
     for value in ["", "1", "1,", ",2", "2147483648,0"] {
         let env = |key: &str| match key {
             "MUSIC_WINDOW_POS" => Some(value.to_owned()),

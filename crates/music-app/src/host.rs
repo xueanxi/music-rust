@@ -39,6 +39,8 @@ pub struct Host {
     fonts_ready: bool,
     window_ready: bool,
     hwnd: usize,
+    // --- MUSIC_PERF=1 only (docs/testing.md §8) ---
+    perf: crate::perf::Perf,
 }
 
 impl Host {
@@ -61,6 +63,7 @@ impl Host {
             fonts_ready: false,
             window_ready: false,
             hwnd: 0,
+            perf: crate::perf::Perf::new(Instant::now()),
         }
     }
 
@@ -143,6 +146,9 @@ impl Host {
     fn dispatch(&mut self) {
         let commands = self.app.take_commands();
         for command in commands {
+            if self.config.perf {
+                self.perf.on_command(&command, Instant::now());
+            }
             if let Some(playback) = &self.playback {
                 let _ = playback.send(command.clone());
             }
@@ -238,22 +244,69 @@ impl Host {
             Err(err) => warn!(%err, "could not serialize E2E snapshot"),
         }
 
-        // Autoplay hook: start the requested row once the first scan is done.
-        if let Some(row) = self.config.e2e_autoplay {
-            if !self.autoplay_done && !snapshot.scan.scanning && snapshot.row_count > 0 {
-                self.autoplay_done = true;
-                let start = row.saturating_sub(1).min(snapshot.row_count - 1);
-                let ids = self.app.visible_ids();
-                info!(row, start, ids = ids.len(), "autoplay hook firing");
-                if !ids.is_empty() {
-                    if let Some(playback) = &self.playback {
-                        let queued = playback.send(Command::SetQueue { items: ids, start });
-                        let played = playback.send(Command::Play);
-                        info!(queued, played, "autoplay commands sent");
-                    }
+        self.maybe_autoplay();
+    }
+
+    /// `MUSIC_E2E_AUTOPLAY`: start that row once the first scan is done.
+    ///
+    /// Runs without the snapshot writer too, so `tools/perf.ps1` can measure
+    /// frame pacing without paying for a 100 ms atomic snapshot write.
+    fn maybe_autoplay(&mut self) {
+        let Some(row) = self.config.e2e_autoplay else {
+            return;
+        };
+        if self.autoplay_done || !self.app.ready_to_autoplay() {
+            return;
+        }
+        self.autoplay_done = true;
+        let ids = self.app.visible_ids();
+        let start = row.saturating_sub(1).min(ids.len().saturating_sub(1));
+        info!(row, start, ids = ids.len(), "autoplay hook firing");
+        if !ids.is_empty() {
+            if let Some(playback) = &self.playback {
+                if self.config.perf {
+                    self.perf.on_command(&Command::Play, Instant::now());
+                }
+                let queued = playback.send(Command::SetQueue { items: ids, start });
+                let played = playback.send(Command::Play);
+                info!(queued, played, "autoplay commands sent");
+            }
+        }
+    }
+
+    /// `MUSIC_PERF=1`: frame pacing plus click-to-sound / seek latency.
+    fn record_perf(&mut self, ui: &egui::Ui) {
+        if !self.config.perf {
+            return;
+        }
+        let now = Instant::now();
+        if let Some((frames, p50, p95)) = self.perf.report(now) {
+            info!(
+                frames,
+                p50_ms = format_args!("{p50:.2}"),
+                p95_ms = format_args!("{p95:.2}"),
+                "perf frame"
+            );
+        }
+        let observed = self.perf.observe(
+            now,
+            self.app.playback(),
+            self.app.position().as_millis() as u64,
+        );
+        if let Some(ms) = observed.click_to_sound_ms {
+            info!(click_to_sound_ms = ms, "perf play");
+        }
+        if let Some(ms) = observed.seek_ms {
+            info!(seek_ms = ms, "perf seek");
+        }
+        if let Some(target) = observed.want_seek {
+            if let Some(playback) = &self.playback {
+                if playback.send(Command::Seek(target)) {
+                    self.perf.seek_sent(now, target);
                 }
             }
         }
+        let _ = ui;
     }
 
     /// §7 shutdown: final save → playback join → scans join → instance cleanup.
@@ -306,7 +359,23 @@ impl eframe::App for Host {
         self.import_dropped(ui.ctx());
         self.dispatch();
         self.push_ui_state();
+        self.maybe_autoplay();
         self.write_e2e();
+        self.record_perf(ui);
+        // Keep the event loop alive: without an explicit repaint request eframe
+        // idles after the first few frames and both the UI and the E2E snapshot
+        // freeze (the playback thread keeps running in the background).
+        let interval = if self.config.e2e_dump.is_some() {
+            Duration::from_millis(50)
+        } else {
+            match self.app.playback() {
+                music_core::PlaybackState::Playing | music_core::PlaybackState::Loading => {
+                    Duration::from_millis(16)
+                }
+                _ => Duration::from_millis(500),
+            }
+        };
+        ui.ctx().request_repaint_after(interval);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -333,6 +402,10 @@ pub fn run(config: AppConfig) -> eframe::Result {
     let instance = acquire_instance(&config, &data_dir);
     let mut built = crate::wiring::build(&config);
     built.instance = instance;
+    // Automated runs must never pull focus, so the listener is production-only.
+    if built.instance.is_some() && config.e2e_dump.is_none() {
+        spawn_activate_listener(&data_dir);
+    }
     let state = built.state.clone();
     let read_only = built.read_only;
     let monitors = music_platform::MonitorList::enumerate();
@@ -347,7 +420,7 @@ pub fn run(config: AppConfig) -> eframe::Result {
         .with_inner_size(egui::vec2(rect.w as f32 / scale, rect.h as f32 / scale))
         .with_min_inner_size(egui::vec2(720.0 / scale, 480.0 / scale))
         .with_title("music-rust")
-        .with_visible(config.e2e_dump.is_none());
+        .with_visible(true);
     if state.maximized && config.window_pos.is_none() {
         viewport = viewport.with_maximized(true);
     }
@@ -380,6 +453,30 @@ pub fn run(config: AppConfig) -> eframe::Result {
     )
 }
 
+/// Wait for a second instance to signal us and bring the window to the front.
+///
+/// `SetForegroundWindow` is only attempted from this (the window's own) process
+/// after the user launched a second copy; if Windows refuses, the taskbar
+/// button flashes instead (decisions.md T18).
+fn spawn_activate_listener(data_dir: &std::path::Path) {
+    let Some(listener) = music_platform::ActivateListener::new(data_dir) else {
+        return;
+    };
+    let pid = std::process::id();
+    let spawned = std::thread::Builder::new()
+        .name("activate".to_owned())
+        .spawn(move || loop {
+            if listener.wait(1000) {
+                if let Some(hwnd) = music_platform::main_window_for_pid(pid) {
+                    music_platform::bring_to_front(hwnd);
+                }
+            }
+        });
+    if let Err(err) = spawned {
+        warn!(%err, "could not spawn the activate listener");
+    }
+}
+
 /// Ensure the single-instance mutex is held for the lifetime of the process.
 pub fn acquire_instance(config: &AppConfig, data_dir: &std::path::Path) -> Option<SingleInstance> {
     if config.no_single_instance {
@@ -389,6 +486,9 @@ pub fn acquire_instance(config: &AppConfig, data_dir: &std::path::Path) -> Optio
         music_platform::AcquireResult::Acquired(guard) => Some(guard),
         music_platform::AcquireResult::AlreadyRunning(info) => {
             info!(pid = info.pid, "another instance is running; activating it");
+            // The event works even when the first instance cannot observe the
+            // posted WM_APP_ACTIVATE; keep the post as a cheap fallback.
+            music_platform::signal_activate(data_dir);
             music_platform::activate_raw(info.hwnd);
             std::process::exit(0);
         }

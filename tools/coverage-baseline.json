@@ -1,43 +1,48 @@
 {
     "schema":  1,
-    "generated_at":  "2026-11-30T04:13:03Z",
+    "generated_at":  "2026-11-30T04:45:42Z",
     "metric":  "lines",
     "command":  "cargo llvm-cov --workspace --all-targets --lcov --output-path target/coverage.lcov",
     "global":  {
-                   "covered":  5564,
-                   "total":  6035,
-                   "percent":  92.1955
+                   "covered":  5720,
+                   "total":  6251,
+                   "percent":  91.5054
                },
     "files":  {
                   "crates/music-app/src/app.rs":  {
-                                                      "covered":  559,
-                                                      "total":  668,
-                                                      "percent":  83.6826
+                                                      "covered":  562,
+                                                      "total":  674,
+                                                      "percent":  83.3828
                                                   },
                   "crates/music-app/src/backend.rs":  {
-                                                          "covered":  227,
-                                                          "total":  278,
-                                                          "percent":  81.6547
+                                                          "covered":  222,
+                                                          "total":  273,
+                                                          "percent":  81.3187
                                                       },
                   "crates/music-app/src/config.rs":  {
-                                                         "covered":  113,
-                                                         "total":  123,
-                                                         "percent":  91.8699
+                                                         "covered":  115,
+                                                         "total":  125,
+                                                         "percent":  92
                                                      },
                   "crates/music-app/src/host.rs":  {
-                                                       "covered":  234,
-                                                       "total":  281,
-                                                       "percent":  83.274
+                                                       "covered":  270,
+                                                       "total":  370,
+                                                       "percent":  72.973
                                                    },
                   "crates/music-app/src/main.rs":  {
-                                                       "covered":  15,
-                                                       "total":  20,
+                                                       "covered":  18,
+                                                       "total":  24,
                                                        "percent":  75
                                                    },
+                  "crates/music-app/src/perf.rs":  {
+                                                       "covered":  106,
+                                                       "total":  107,
+                                                       "percent":  99.0654
+                                                   },
                   "crates/music-app/src/persist_thread.rs":  {
-                                                                 "covered":  148,
-                                                                 "total":  162,
-                                                                 "percent":  91.358
+                                                                 "covered":  150,
+                                                                 "total":  170,
+                                                                 "percent":  88.2353
                                                              },
                   "crates/music-app/src/playback_thread.rs":  {
                                                                   "covered":  141,
@@ -50,9 +55,9 @@
                                                               "percent":  92.2078
                                                           },
                   "crates/music-app/src/transport_real.rs":  {
-                                                                 "covered":  80,
-                                                                 "total":  85,
-                                                                 "percent":  94.1176
+                                                                 "covered":  88,
+                                                                 "total":  93,
+                                                                 "percent":  94.6237
                                                              },
                   "crates/music-app/src/ui/dialogs.rs":  {
                                                              "covered":  111,
@@ -80,9 +85,9 @@
                                                            "percent":  94.8718
                                                        },
                   "crates/music-app/src/ui/topbar.rs":  {
-                                                            "covered":  177,
+                                                            "covered":  174,
                                                             "total":  184,
-                                                            "percent":  96.1957
+                                                            "percent":  94.5652
                                                         },
                   "crates/music-app/src/ui/transport.rs":  {
                                                                "covered":  255,
@@ -91,13 +96,13 @@
                                                            },
                   "crates/music-app/src/wiring.rs":  {
                                                          "covered":  69,
-                                                         "total":  111,
-                                                         "percent":  62.1622
+                                                         "total":  107,
+                                                         "percent":  64.486
                                                      },
                   "crates/music-codec/src/duration.rs":  {
-                                                             "covered":  172,
-                                                             "total":  202,
-                                                             "percent":  85.1485
+                                                             "covered":  181,
+                                                             "total":  211,
+                                                             "percent":  85.782
                                                          },
                   "crates/music-codec/src/mp3.rs":  {
                                                         "covered":  214,
@@ -210,9 +215,9 @@
                                                                "percent":  94.4262
                                                            },
                   "crates/music-platform/src/single_instance.rs":  {
-                                                                       "covered":  140,
-                                                                       "total":  206,
-                                                                       "percent":  67.9612
+                                                                       "covered":  182,
+                                                                       "total":  271,
+                                                                       "percent":  67.1587
                                                                    },
                   "crates/music-platform/src/util.rs":  {
                                                             "covered":  23,
@@ -220,9 +225,9 @@
                                                             "percent":  95.8333
                                                         },
                   "crates/music-platform/src/window.rs":  {
-                                                              "covered":  345,
-                                                              "total":  384,
-                                                              "percent":  89.8438
+                                                              "covered":  369,
+                                                              "total":  409,
+                                                              "percent":  90.22
                                                           }
               }
 }

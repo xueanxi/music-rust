@@ -121,6 +121,7 @@ targets = ["x86_64-pc-windows-msvc"]
 | `ui/*.rs` | 侧栏、表格、播放条、popover、提示条 | 覆盖（kittest） |
 | `backend.rs` | `LiveBackend`：库/队列镜像、扫描消息、`HostRequest` | 覆盖（E2E 进程） |
 | `host.rs` | eframe 宿主：命令分发、拖放导入、关闭协议、`MUSIC_E2E_DUMP` | 覆盖（E2E 进程） |
+| `perf.rs` | `MUSIC_PERF=1`：帧耗时分位数、点击出声/seek 延迟状态机 | 覆盖（单测） |
 | `wiring.rs` | 按 §10.1 顺序装配播放线程、扫描器、持久化与 UI | 排除（装配） |
 | `playback_thread.rs` | 驱动 `PlayerCore` 的循环（薄） | 排除（线程壳） |
 | `persist_thread.rs` | 防抖写盘（薄） | 排除（线程壳） |
@@ -238,6 +239,7 @@ pub trait AudioSink: Send {
 
 约束：
 - `position()` 用 `IAudioClock::GetPosition()/GetFrequency()`；实测频率为 8×采样率（44.1k → 352 800），必须用 `GetFrequency` 归一化，禁止写死。
+- 设备时钟只数“自打开以来播了多少帧”，不知道解码器的新时间戳：`Transport::seek(to)` 必须记录 `seek_base = to` 与 `anchor = sink.position()`，`position() = seek_base + (sink.position() - anchor)`；否则 seek 后进度条仍停在旧位置（T09 实测）。
 - `submit` 绝不阻塞，保证播放线程能在 5 ms 内响应 Stop/Seek。
 - `flush` 只 Reset，不重建 `IAudioClient`（实测重初始化 >100 ms）。
 - 增益曲线在 `music-core::volume` 计算，sink 只做乘法。
@@ -635,10 +637,12 @@ impl DropPort for EguiDrop<'_> {
 
 ```
 互斥体：CreateMutexW("Local\\music-rust-" + sha1(data_dir)[..16])
-        已存在 → 读 data/instance.json → SendMessageTimeoutW(hwnd, WM_APP_ACTIVATE, ...)
+        已存在 → 读 data/instance.json → SetEvent(Local\music-rust-<hash>-activate)
+                并 PostMessageW(hwnd, WM_APP_ACTIVATE)（仅兼容回退）
         读不到/超时 → 100 ms × 10 重试 → 仍失败则正常启动（不静默退出）
 第一实例：窗口创建后原子写 instance.json {pid, hwnd, started_at}；退出时删除
-收到 WM_APP_ACTIVATE：SetForegroundWindow；失败则 FlashWindowEx(FLASHW_ALL, 3)
+启动等待命名事件的线程（E2E 模式不安装，避免自动化抢焦点）
+收到事件：SetForegroundWindow；失败则 FlashWindowEx(FLASHW_ALL, 3)
 CreateMutex 失败（非 ERROR_ALREADY_EXISTS）→ 记日志，按未启用单实例继续
 ```
 

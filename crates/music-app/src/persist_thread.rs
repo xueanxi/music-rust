@@ -256,8 +256,15 @@ fn write_due<W>(
             .unwrap_or_else(|poison| poison.into_inner())
             .library
             .clone();
+        let started = std::time::Instant::now();
         if let Err(error) = LibraryRepo::save(repo, &library) {
             let _ = errors.send(error);
+        } else {
+            tracing::debug!(
+                save_ms = started.elapsed().as_secs_f64() * 1000.0,
+                kind = "library",
+                "perf save"
+            );
         }
     }
 
@@ -271,8 +278,15 @@ fn write_due<W>(
             .unwrap_or_else(|poison| poison.into_inner())
             .state
             .clone();
+        let started = std::time::Instant::now();
         if let Err(error) = StateRepo::save(repo, &state) {
             let _ = errors.send(error);
+        } else {
+            tracing::debug!(
+                save_ms = started.elapsed().as_secs_f64() * 1000.0,
+                kind = "state",
+                "perf save"
+            );
         }
     }
 }
