@@ -10,5 +10,5 @@ symphonia = { workspace = true }
 id3 = { workspace = true }
 
 [dev-dependencies]
-sha2 = "0.11"
+sha2 = { workspace = true }
 tempfile = { workspace = true }

@@ -17,7 +17,7 @@ music-app         egui 界面 + 装配 + 线程驱动（bin: music-rust）
 | crate | runtime 依赖（只允许这些） | dev 依赖 |
 |---|---|---|
 | `music-core` | `serde`(derive)、`serde_json`、`thiserror`、`walkdir`、`crossbeam-channel`、`tracing`、`unicode-normalization` | `tempfile`、`proptest` |
-| `music-codec` | `music-core`、`symphonia`、`id3`、`thiserror` | `tempfile` |
+| `music-codec` | `music-core`、`symphonia`、`id3`、`thiserror` | `tempfile`、`sha2` |
 | `music-platform` | `music-core`、`windows`、`memmap2`、`tracing`、`serde`、`serde_json` | `tempfile` |
 | `music-app` | 上述三个、`eframe`、`egui`、`egui_extras`、`crossbeam-channel`、`serde`、`serde_json`、`tracing` | `egui_kittest`、`tempfile` |
 
