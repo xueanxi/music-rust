@@ -17,7 +17,7 @@ blocks: T07, T08
   - `set_app_user_model_id`、`load_icon`。
   - DPI 换算：物理 ↔ 逻辑，只在此文件出现。
 - `dialog.rs`：`pick_folders(parent) -> Vec<PathBuf>`，`IFileOpenDialog` + `FOS_PICKFOLDERS|FOS_ALLOWMULTISELECT|FOS_FORCEFILESYSTEM`。
-- `single_instance.rs`：`acquire(data_dir) -> Acquired|AlreadyRunning(InstanceInfo)`、`write_instance`、`wait_for_instance`、`activate(hwnd)`；互斥体 `Local\music-rust-<sha1[..16]>`。
+- `single_instance.rs`：`acquire(data_dir) -> Acquired|AlreadyRunning(InstanceInfo)`、`write_instance`、`wait_for_instance`、`activate(hwnd)`；互斥体 `Local\music-rust-<16 hex>`，哈希用**内联 FNV-1a**（不引入 sha1 crate，跨版本稳定）。
 - `monitor.rs`：枚举显示器工作区（`EnumDisplayMonitors` + `GetMonitorInfoW`），供 `restore_rect` 与 E2E 自检。
 
 ## 验收

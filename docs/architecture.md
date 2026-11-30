@@ -18,7 +18,7 @@ music-app         egui 界面 + 装配 + 线程驱动（bin: music-rust）
 |---|---|---|
 | `music-core` | `serde`(derive)、`serde_json`、`thiserror`、`walkdir`、`crossbeam-channel`、`tracing`、`unicode-normalization` | `tempfile`、`proptest` |
 | `music-codec` | `music-core`、`symphonia`、`id3`、`thiserror` | `tempfile` |
-| `music-platform` | `music-core`、`windows`、`memmap2`、`tracing` | `tempfile` |
+| `music-platform` | `music-core`、`windows`、`memmap2`、`tracing`、`serde`、`serde_json` | `tempfile` |
 | `music-app` | 上述三个、`eframe`、`egui`、`egui_extras`、`crossbeam-channel`、`serde`、`serde_json`、`tracing` | `egui_kittest`、`tempfile` |
 
 **强制手段**：`music-app/tests/dep_guard.rs` 调用 `cargo metadata`，断言 `music-core` 的依赖集合 ⊆ 白名单、workspace 内没有两份 `egui`。违反即测试失败（不依赖 cargo-deny 的额外安装）。
