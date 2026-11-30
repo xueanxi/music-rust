@@ -25,6 +25,8 @@ pub struct TransportOutput {
     pub mute: bool,
     pub seek: Option<u64>,
     pub volume: Option<u8>,
+    /// Reveal the current track in the playback queue.
+    pub locate: bool,
 }
 
 /// Draw the 72-point bar. `duration_ms` is the current track's duration.
@@ -53,8 +55,8 @@ pub fn show(
 
         ui.add_space(theme::GAP_S);
 
-        // Leave room for the time, repeat, shuffle and volume cluster.
-        let reserved = 360.0;
+        // Leave room for the time, repeat, shuffle, volume and locate cluster.
+        let reserved = 400.0;
         let progress_width = (ui.available_width() - reserved).max(120.0);
         if let Some(ms) = progress(ui, state, position_ms, duration_ms, progress_width) {
             output.seek = Some(ms);
@@ -133,6 +135,10 @@ pub fn show(
         if slider.changed() && (slider.dragged() || keyboard) {
             output.volume = Some(volume);
         }
+
+        if icon_button(ui, Icon::Locate, "定位当前歌曲", 32.0, false).clicked() {
+            output.locate = true;
+        }
     });
 
     output
@@ -203,6 +209,7 @@ enum Icon {
     Repeat(bool),
     Shuffle,
     Speaker(bool),
+    Locate,
 }
 
 fn icon_button(ui: &mut Ui, icon: Icon, name: &str, size: f32, active: bool) -> Response {
@@ -329,6 +336,19 @@ fn paint_icon(painter: &Painter, center: Pos2, icon: Icon, color: Color32) {
                 ));
             }
         }
+        Icon::Locate => {
+            let radius = 6.0;
+            painter.circle_stroke(center, radius, stroke);
+            painter.circle_filled(center, 1.8, color);
+            for (from, to) in [
+                (vec2(0.0, -radius - 4.0), vec2(0.0, -radius - 1.0)),
+                (vec2(0.0, radius + 1.0), vec2(0.0, radius + 4.0)),
+                (vec2(-radius - 4.0, 0.0), vec2(-radius - 1.0, 0.0)),
+                (vec2(radius + 1.0, 0.0), vec2(radius + 4.0, 0.0)),
+            ] {
+                painter.line_segment([center + from, center + to], stroke);
+            }
+        }
         Icon::Speaker(muted) => {
             painter.add(Shape::convex_polygon(
                 vec![
@@ -370,7 +390,7 @@ pub fn bar_frame() -> egui::Frame {
 #[allow(dead_code)]
 fn fits_minimum_width() -> bool {
     // prev/play/next + the reserved right cluster + the 120-point progress floor
-    let controls = 32.0 + 40.0 + 32.0 + 360.0 + 120.0;
+    let controls = 32.0 + 40.0 + 32.0 + 400.0 + 120.0;
     controls <= 720.0
 }
 

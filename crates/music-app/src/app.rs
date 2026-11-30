@@ -102,6 +102,8 @@ pub struct UiState {
     pub playback: PlaybackState,
     /// Last backend message, so an identical message is not re-toasted.
     pub last_message: Option<String>,
+    /// One-shot request to switch to the queue and reveal the current row.
+    pub locate_current: bool,
 }
 
 impl Default for UiState {
@@ -121,6 +123,7 @@ impl Default for UiState {
             seek_preview_ms: None,
             playback: PlaybackState::Idle,
             last_message: None,
+            locate_current: false,
         }
     }
 }
@@ -247,7 +250,26 @@ impl App {
         let player = backend.player();
         let scan = backend.scan_progress();
         let position = backend.position();
+
+        // The locate button lives in the transport, which is drawn before the
+        // table but after `rows` was computed. Consume the request here (next
+        // frame) so the table sees queue rows and can scroll in the same pass.
+        let reveal_current = std::mem::take(&mut state.locate_current);
+        if reveal_current {
+            state.view = ViewKind::Queue;
+            state.search.clear();
+            state.search_applied.clear();
+            state.search_changed_at = None;
+            state.selected = queue.current_id().cloned();
+        }
         let rows = collect_rows(library, queue, state, favorites);
+        let scroll_to = if reveal_current {
+            queue
+                .current_id()
+                .and_then(|id| rows.iter().position(|row| row.id == id))
+        } else {
+            None
+        };
         let empty = empty_state(state, &rows);
 
         // 1. Transport gets the whole window width at the bottom.
@@ -293,6 +315,13 @@ impl App {
                 }
                 if let Some(volume) = out.volume {
                     commands.push(Command::SetVolume(volume));
+                }
+                if out.locate {
+                    if queue.current_id().is_some() {
+                        state.locate_current = true;
+                    } else {
+                        state.toast = Some(Toast::new("当前没有正在播放的歌曲", now));
+                    }
                 }
                 if let Some(ms) = out.seek {
                     commands.push(Command::Seek(Duration::from_millis(ms)));
@@ -374,6 +403,7 @@ impl App {
                             state.sort_key,
                             state.sort_dir,
                             empty,
+                            scroll_to,
                         );
                     },
                 );
@@ -807,6 +837,30 @@ impl FakeBackend {
         backend.queue = Queue::from_state(ids.clone(), Some(0), RepeatMode::Off, false);
         backend.player.queue = ids;
         backend.player.current = Some(0);
+        backend
+    }
+
+    /// `count` uniquely titled tracks, all queued, playing `current`.
+    pub fn with_unique_queue(count: usize, current: usize) -> Self {
+        let mut backend = Self::empty();
+        backend.add_folders();
+        for index in 0..count {
+            let title = format!("曲目{index:03}");
+            let track = fake_track(index, &title, "测试", 180, false);
+            backend.library.tracks.insert(track.id.clone(), track);
+        }
+        let ids: Vec<TrackId> = backend.library.tracks.keys().cloned().collect();
+        let current = current.min(ids.len().saturating_sub(1));
+        backend.queue = Queue::from_state(
+            ids.clone(),
+            (!ids.is_empty()).then_some(current),
+            RepeatMode::Off,
+            false,
+        );
+        backend.player.queue = ids;
+        backend.player.current = (!backend.player.queue.is_empty()).then_some(current);
+        backend.player.position_ms = 0;
+        backend.position = Duration::ZERO;
         backend
     }
 

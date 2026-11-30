@@ -109,6 +109,7 @@ pub fn show(
     sort: SortKey,
     dir: SortDir,
     empty: Empty,
+    scroll_to: Option<usize>,
 ) -> TableOutput {
     let mut output = TableOutput::default();
     if rows.is_empty() {
@@ -123,7 +124,7 @@ pub fn show(
     let mut focused_row = None;
     let mut sort_clicked = None;
 
-    let table = TableBuilder::new(ui)
+    let mut table = TableBuilder::new(ui)
         .id_salt("song-table")
         .striped(false)
         .resizable(false)
@@ -134,6 +135,9 @@ pub fn show(
         .column(Column::remainder().at_least(200.0).clip(true))
         .column(Column::exact(200.0).clip(true))
         .column(Column::exact(64.0));
+    if let Some(row) = scroll_to {
+        table = table.scroll_to_row(row, Some(Align::Center));
+    }
 
     table
         .header(theme::HEADER_H, |mut header| {

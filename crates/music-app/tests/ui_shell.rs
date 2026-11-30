@@ -65,7 +65,7 @@ fn double_click(harness: &mut Harness<'_, App>, label: &str) {
 }
 
 fn present(harness: &Harness<'_, App>, label: &str) -> bool {
-    harness.get_all_by_label(label).next().is_some()
+    harness.query_all_by_label(label).next().is_some()
 }
 
 #[test]
@@ -382,4 +382,61 @@ fn dragging_the_volume_slider_emits_the_new_value() {
         volumes.iter().any(|volume| *volume > 80),
         "dragging right should raise the volume, got {volumes:?}"
     );
+}
+
+#[test]
+fn locate_button_switches_to_the_queue_and_scrolls_to_the_current_track() {
+    let mut harness = harness_with(
+        App::new(
+            Box::new(FakeBackend::with_unique_queue(100, 47)),
+            UiState::default(),
+        ),
+        egui::vec2(900.0, 600.0),
+    );
+    harness.run();
+    assert!(
+        !present(&harness, "曲目047 - 测试 - 3:00"),
+        "row 47 is below the virtualized viewport before locating"
+    );
+
+    let slider = harness
+        .get_all_by_label("音量")
+        .next()
+        .expect("volume slider")
+        .rect();
+    let locate = harness
+        .get_all_by_label("定位当前歌曲")
+        .next()
+        .expect("locate button")
+        .rect();
+    assert!(
+        locate.left() >= slider.right() - 1.0,
+        "locate must sit right of the volume slider: {slider:?} vs {locate:?}"
+    );
+
+    click(&harness, "定位当前歌曲");
+    harness.run();
+    harness.run();
+
+    assert_eq!(harness.state().state().view, ViewKind::Queue);
+    assert!(
+        present(&harness, "曲目047 - 测试 - 3:00"),
+        "the current queue row must be scrolled into view"
+    );
+}
+
+#[test]
+fn locate_without_a_current_track_keeps_the_view_and_toasts() {
+    let mut harness = harness_with(
+        App::new(Box::new(FakeBackend::empty()), UiState::default()),
+        egui::vec2(900.0, 600.0),
+    );
+    harness.run();
+
+    click(&harness, "定位当前歌曲");
+    harness.run();
+    harness.run();
+
+    assert_eq!(harness.state().state().view, ViewKind::All);
+    assert!(present(&harness, "当前没有正在播放的歌曲"));
 }
