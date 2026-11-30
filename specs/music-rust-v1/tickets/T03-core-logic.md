@@ -43,6 +43,14 @@ impl PlayerCore {
 
 `pump` 负责：填充传输（`next_chunk` → `submit`，满则保留）、每 200 ms 发 `Position`、读取 `poll_event()`、Eof/失败处理。语义矩阵照 `architecture.md` §6。
 
+### `null_sink.rs`
+
+`NullSink` 实现 `AudioSink`（生产 `MUSIC_AUDIO=null` 与测试共用）：内部队列上限 10 块、`submit` 满则退回、`position()` 由 `Clock` 推进、`set_gain` 只记录、`poll_event` 返回 None；`pause` 冻结、`resume` 继续。
+
+### `test_support.rs`（feature `test-support`）
+
+`FakeClock`（可手动推进、Clone 共享）、`FakeTransport`（可脚本化每个 chunk/事件/失败）、`FakeAudioSource`（正弦波）、`MemoryRepo`、`FakeWalker`、`FakeMetadataReader`。这是 T05/T06a/T08 测试的公共底座。
+
 ## 验收
 
 - 单测覆盖：prev/next/Eof × repeat(Off/All/One) × shuffle 的全矩阵（表驱动）。

@@ -51,9 +51,10 @@ proptest = "1"
 symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "id3v2", "id3v1"] }
 id3 = "1.17"
 windows = { version = "0.62", features = [
-  "Win32_Foundation", "Win32_System_Com", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints",
-  "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Graphics_Dwm",
-  "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_Storage_FileSystem",
+  "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem",
+  "Win32_System_Com", "Win32_System_Com_StructuredStorage",
+  "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_Variant",
+  "Win32_Media_Audio", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm",
 ] }
 memmap2 = "0.9"
 eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
@@ -61,6 +62,15 @@ egui = { version = "0.37", features = ["default_fonts"] }
 egui_extras = "0.37"
 egui_kittest = { version = "0.37", features = ["eframe"] }
 ```
+
+`music-core` 额外声明 feature：
+
+```toml
+[features]
+test-support = []   # 暴露 FakeClock / FakeTransport / MemoryRepo / FakeWalker / FakeMetadataReader
+```
+
+其他 crate 的 `[dev-dependencies]` 用 `music-core = { workspace = true, features = ["test-support"] }`；`NullSink` 不需要 feature，生产构建也用（`MUSIC_AUDIO=null`）。
 
 `rust-toolchain.toml`：
 
@@ -97,6 +107,8 @@ targets = ["x86_64-pc-windows-msvc"]
 | `scan.rs` | 扫描编排：遍历→元数据→分批；`ScanSession` 代际 | 是 |
 | `repo.rs` | 两个 Repository trait 的 JSON 实现、原子写、迁移、`.bak` 回退 | 是 |
 | `ports.rs` | trait 定义（无可执行行，**不在** 100% 名单） | 否 |
+| `null_sink.rs` | `NullSink`：不打开设备的 `AudioSink` 实现，用 `Clock` 推进位置；生产（`MUSIC_AUDIO=null`）与测试共用 | 是 |
+| `test_support.rs` | `FakeClock`、`FakeTransport`、`FakeAudioSource`、`MemoryRepo`、`FakeWalker`、`FakeMetadataReader`；由 feature `test-support` 暴露给其他 crate 的测试 | 否（排除） |
 | `error.rs` | 错误枚举 | 否（只读数据） |
 | `volume.rs` | 音量曲线 `volume_to_gain` | 是 |
 
