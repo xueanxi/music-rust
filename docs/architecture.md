@@ -352,15 +352,16 @@ pub struct Folder {
 
 pub struct Library {
     pub folders: Vec<Folder>,
-    pub tracks: Vec<Track>,          // 以 id 升序为规范序，视图另排
-    pub favorites: Vec<TrackId>,     // 最近收藏在前
-    index: HashMap<TrackId, usize>,  // #[serde(skip)]，load 时重建
-    fav_set: HashSet<TrackId>,       // #[serde(skip)]
+    pub tracks: BTreeMap<TrackId, Track>, // 按 id 有序，天然满足“唯一 + 升序”
+    pub favorites: Vec<TrackId>,          // 最近收藏在前
+    pub next_seq: u64,                    // added_seq 的分配器
 }
+// 落盘用 `LibraryFile { tracks: Vec<Track> }`（按 id 升序）作为序列化契约，
+// 运行时用 BTreeMap；两者用 From 互转。
 ```
 
 不变量：
-1. `tracks` 的 `id` 唯一，且按 `id` 升序。
+1. `tracks` 的 key 唯一且有序（BTreeMap 保证），落盘时导出为升序 `Vec`。
 2. `favorites ⊆ tracks`，顺序 = 收藏时间倒序。
 3. `problem == Missing` 只由“扫描成功后的差集”设置；`DecodeFailed` 只在播放失败时设置；两者互不覆盖。
 4. 移除文件夹后，仅当曲目不在任何剩余文件夹的路径前缀下时才删除。
