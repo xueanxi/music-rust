@@ -18,8 +18,8 @@ blocks: T08
   - `position`：`IAudioClock::GetPosition()/GetFrequency()`，在 `start/seek/flush` 处重锚；`GetFrequency()` 实测为 8×采样率，禁止写死 44 100。
   - `pause/resume`：`Stop`/`Start`；`set_gain` 用 `AtomicU32`（f32 bits）。
   - `poll_event`：underrun 计数、`AUDCLNT_E_DEVICE_INVALIDATED`、`DEVICE_CHANGED`。
-- `null.rs`：`NullSink` 实现同一 trait，用注入的 `Clock` 推进位置；供 `MUSIC_AUDIO=null` 与测试使用。
-- `mod.rs`：`create_sink(kind) -> Box<dyn AudioSink>`。
+- `mod.rs`：`create_sink(kind) -> Box<dyn AudioSink>`；`kind == Null` 直接返回 `music_core::NullSink`（实现在 core 的 `null_sink.rs`，生产与测试共用，避免两份实现）。
+- `NullSink` 的契约单测放 `crates/music-core/src/null_sink.rs` 的 `tests`（T03 负责）；本票只测 `create_sink(Null)` 返回的类型行为。
 
 ## 验收
 
