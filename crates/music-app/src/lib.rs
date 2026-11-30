@@ -8,12 +8,17 @@
 #![allow(unused_crate_dependencies)]
 #![deny(unsafe_code)]
 
+pub mod app;
 pub mod config;
 pub mod persist_thread;
 pub mod playback_thread;
 pub mod scan_bridge;
 pub mod transport_real;
+pub mod ui;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use app::FakeBackend;
+pub use app::{App, AppBackend, EframeApp, SortDir, SortKey, UiRequest, UiState};
 pub use config::AppConfig;
 pub use persist_thread::PersistHandle;
 pub use playback_thread::PlaybackHandle;

@@ -12,6 +12,11 @@ path = "src/lib.rs"
 name = "music-rust"
 path = "src/main.rs"
 
+[features]
+# Exposes `FakeBackend` to integration tests (`tests/ui_shell.rs`) and to the
+# screenshot driver; it is never compiled into the shipping binary.
+test-support = []
+
 [dependencies]
 music-core = { workspace = true }
 music-codec = { workspace = true }
@@ -27,6 +32,8 @@ tracing-appender = { workspace = true }
 
 [dev-dependencies]
 music-core = { workspace = true, features = ["test-support"] }
+# Enables `test-support` (FakeBackend) for the integration tests below; Cargo
+# unifies this feature with the library build.
+music-app = { path = ".", features = ["test-support"] }
 egui_kittest = { workspace = true }
-insta = { workspace = true }
 tempfile = { workspace = true }
