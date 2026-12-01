@@ -8,6 +8,7 @@
 #![deny(unsafe_code)]
 
 pub mod error;
+pub mod history;
 pub mod library;
 pub mod message;
 pub mod model;
@@ -23,6 +24,7 @@ pub mod timeline;
 pub mod volume;
 
 pub use error::{AudioError, DecodeError, MetaError, RepoError, ScanError, WalkError};
+pub use history::{History, HISTORY_CAP};
 pub use library::{AddFolder, Library};
 pub use message::{
     Command, E2eSnapshot, PlaybackEvent, RowView, SaveRequest, ScanId, ScanMsg, ScanProgress,

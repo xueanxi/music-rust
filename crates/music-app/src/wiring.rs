@@ -10,7 +10,7 @@ use std::time::Duration;
 use crossbeam_channel::Sender;
 use music_codec::{AudioTags, Mp3Factory, WavFactory};
 use music_core::{
-    Library, LibraryRepo, PlayerCore, PlayerState, SourceFactory, StateFile, StateRepo,
+    History, Library, LibraryRepo, PlayerCore, PlayerState, SourceFactory, StateFile, StateRepo,
     ThreadedScanner, ViewKind, WindowState,
 };
 use music_platform::{create_sink, Win32Writer, WmaFactory};
@@ -134,6 +134,7 @@ pub fn build(config: &AppConfig) -> Built {
 
     let (mut backend, BackendChannels { host_tx }) = LiveBackend::new(
         std::mem::take(&mut library),
+        History::from_ids(state.history.clone()),
         player_state.clone(),
         playback.state.clone(),
         playback.position.clone(),
@@ -174,6 +175,7 @@ pub fn default_state() -> StateFile {
         current: None,
         repeat: music_core::RepeatMode::Off,
         shuffle: false,
+        history: Vec::new(),
         volume: 72,
         muted: false,
         position_ms: 0,

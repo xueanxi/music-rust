@@ -112,6 +112,7 @@ fn sample_state() -> StateFile {
         current: Some(1),
         repeat: RepeatMode::All,
         shuffle: true,
+        history: Vec::new(),
         volume: 55,
         muted: true,
         position_ms: 0,
@@ -399,6 +400,68 @@ fn favorites_are_filtered_to_known_tracks_and_deduplicated() {
             TrackId(r"c:\music\a.mp3".to_string()),
         ]
     );
+}
+
+#[test]
+fn history_is_filtered_to_known_tracks_and_deduplicated() {
+    let dir = tempdir().unwrap();
+    let repo = repo(dir.path());
+    save_library(&repo, &sample_library()).expect("library");
+
+    let mut state = sample_state();
+    state.history = vec![
+        TrackId(r"c:\music\b.mp3".to_string()),
+        TrackId(r"c:\music\stale.mp3".to_string()),
+        TrackId(r"c:\music\a.mp3".to_string()),
+        TrackId(r"c:\music\b.mp3".to_string()),
+    ];
+    save_state(&repo, &state).expect("state");
+    let loaded = load_state(&repo).expect("filtered");
+    assert_eq!(
+        loaded.history,
+        vec![
+            TrackId(r"c:\music\b.mp3".to_string()),
+            TrackId(r"c:\music\a.mp3".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn history_is_capped_when_loading() {
+    let dir = tempdir().unwrap();
+    let repo = repo(dir.path());
+    let mut library = sample_library();
+    library.tracks = (0..(crate::HISTORY_CAP + 25))
+        .map(|index| sample_track(&format!("t{index:03}")))
+        .collect();
+    save_library(&repo, &library).expect("library");
+
+    let mut state = sample_state();
+    state.history = library
+        .tracks
+        .iter()
+        .map(|track| track.id.clone())
+        .collect();
+    save_state(&repo, &state).expect("state");
+    let loaded = load_state(&repo).expect("capped");
+    assert_eq!(loaded.history.len(), crate::HISTORY_CAP);
+    assert_eq!(loaded.history[0].0, r"c:\music\t000.mp3");
+}
+
+#[test]
+fn state_written_before_history_existed_still_loads() {
+    let dir = tempdir().unwrap();
+    let repo = repo(dir.path());
+    save_library(&repo, &sample_library()).expect("library");
+    // Exactly the v1 shape from architecture.md §9.1, with no `history` key.
+    write(
+        dir.path(),
+        "state.json",
+        r#"{"version":1,"queue":[],"current":null,"repeat":"off","shuffle":false,"volume":40,"muted":false,"position_ms":0,"sort_key":"title","sort_dir":"asc","window":{"x":0,"y":0,"w":900,"h":600,"dpi":96},"maximized":false}"#,
+    );
+    let loaded = load_state(&repo).expect("old state loads");
+    assert!(loaded.history.is_empty());
+    assert_eq!(loaded.volume, 40);
 }
 
 #[test]

@@ -15,9 +15,9 @@ use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender};
 use music_core::{
-    AudioEvent, FolderId, Library, LibraryFile, PlaybackEvent, PlayerState, Queue, RepeatMode,
-    RepoError, SaveRequest, ScanHandle, ScanId, ScanMsg, ScanProgress, Scanner, StateFile, TrackId,
-    TrackProblem, ViewKind, WindowState,
+    AudioEvent, FolderId, History, Library, LibraryFile, PlaybackEvent, PlayerState, Queue,
+    RepeatMode, RepoError, SaveRequest, ScanHandle, ScanId, ScanMsg, ScanProgress, Scanner,
+    StateFile, TrackId, TrackProblem, ViewKind, WindowState,
 };
 use tracing::{debug, warn};
 
@@ -79,6 +79,8 @@ impl Default for UiSnapshot {
 /// The real backend handed to [`crate::app::App`].
 pub struct LiveBackend {
     library: Library,
+    /// Recently played ids (decisions.md P22), newest first.
+    history: History,
     queue: Queue,
     player: PlayerState,
     position: Arc<AtomicU64>,
@@ -109,6 +111,7 @@ impl LiveBackend {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         library: Library,
+        history: History,
         player: PlayerState,
         player_state: Arc<RwLock<PlayerState>>,
         position: Arc<AtomicU64>,
@@ -128,6 +131,7 @@ impl LiveBackend {
         );
         let backend = Self {
             library,
+            history,
             queue,
             player,
             position,
@@ -189,6 +193,7 @@ impl LiveBackend {
             current: self.queue.current_index(),
             repeat: self.queue.repeat(),
             shuffle: self.queue.shuffle(),
+            history: self.history.ids().to_vec(),
             volume: self.player.volume,
             muted: self.player.muted,
             position_ms: 0,
@@ -212,6 +217,7 @@ impl LiveBackend {
             }
             HostRequest::RemoveFolder(id) => {
                 let removed = self.library.remove_folder(&id);
+                self.prune_history();
                 self.active.remove(&id);
                 if removed.is_empty() {
                     debug!(folder = %id.0, "removed folder had no tracks");
@@ -224,6 +230,7 @@ impl LiveBackend {
             }
             HostRequest::CleanMissing => {
                 let removed = self.library.clean_missing();
+                self.prune_history();
                 if !removed.is_empty() {
                     self.save(SaveRequest::Both);
                 }
@@ -290,8 +297,15 @@ impl LiveBackend {
                 self.queue.set_shuffle(*shuffle);
                 self.save(SaveRequest::State);
             }
-            PlaybackEvent::QueueChanged { .. } | PlaybackEvent::TrackChanged { .. } => {
+            PlaybackEvent::QueueChanged { .. } => {
                 self.refresh_player_snapshot();
+            }
+            PlaybackEvent::TrackChanged { id, .. } => {
+                // P22: a track enters the recency list as soon as the playback
+                // thread has opened it, and moves to the front on every replay.
+                self.history.record(id.clone());
+                self.refresh_player_snapshot();
+                self.save(SaveRequest::State);
             }
             PlaybackEvent::TrackDeleted { id } => {
                 // Do not rely on QueueChanged surviving the event channel: the
@@ -366,8 +380,17 @@ impl LiveBackend {
             }
         }
         self.library.remove_track(id);
+        self.prune_history();
         self.save(SaveRequest::Both);
         self.message = Some(format!("已删除：{name}"));
+    }
+
+    /// Drop history entries whose track left the library, so a removed folder or
+    /// a deleted file cannot leave a row that the history view would have to
+    /// filter out anyway (decisions.md P22).
+    fn prune_history(&mut self) {
+        let library = &self.library;
+        self.history.retain(|id| library.track(id).is_some());
     }
 
     fn poll_persist_errors(&mut self) {
@@ -385,6 +408,10 @@ impl AppBackend for LiveBackend {
 
     fn queue(&self) -> &Queue {
         &self.queue
+    }
+
+    fn history(&self) -> &[TrackId] {
+        self.history.ids()
     }
 
     fn player(&self) -> &PlayerState {
@@ -494,6 +521,7 @@ mod tests {
             current: None,
             repeat: RepeatMode::Off,
             shuffle: false,
+            history: Vec::new(),
             volume,
             muted,
             position_ms: 0,
@@ -510,11 +538,12 @@ mod tests {
         }
     }
 
-    fn backend_for(
+    fn backend_with_host(
         library: Library,
+        history: History,
         player: PlayerState,
         dir: &std::path::Path,
-    ) -> (LiveBackend, Sender<PlaybackEvent>) {
+    ) -> (LiveBackend, Sender<PlaybackEvent>, Sender<HostRequest>) {
         let (persist, persist_errors) = persist_thread::spawn(
             JsonRepo::new(dir, music_platform::Win32Writer::default()),
             Persisted::new(
@@ -528,8 +557,9 @@ mod tests {
             ),
         );
         let (events, event_rx) = crossbeam_channel::bounded(8);
-        let (backend, _) = LiveBackend::new(
+        let (backend, channels) = LiveBackend::new(
             library,
+            history,
             player.clone(),
             Arc::new(RwLock::new(player)),
             Arc::new(AtomicU64::new(0)),
@@ -539,7 +569,28 @@ mod tests {
             event_rx,
             "C:/tmp".to_owned(),
         );
+        (backend, events, channels.host_tx)
+    }
+
+    fn backend_for(
+        library: Library,
+        player: PlayerState,
+        dir: &std::path::Path,
+    ) -> (LiveBackend, Sender<PlaybackEvent>) {
+        let (backend, events, _host) = backend_with_host(library, History::new(), player, dir);
         (backend, events)
+    }
+
+    fn idle_player() -> PlayerState {
+        PlayerState {
+            queue: Vec::new(),
+            current: None,
+            repeat: RepeatMode::Off,
+            shuffle: false,
+            volume: 70,
+            muted: false,
+            position_ms: 0,
+        }
     }
 
     fn track_at(id: &TrackId, path: &std::path::Path) -> music_core::Track {
@@ -660,6 +711,7 @@ mod tests {
         let (events, event_rx) = crossbeam_channel::bounded(8);
         let (mut backend, _) = LiveBackend::new(
             Library::new(),
+            History::new(),
             player.clone(),
             Arc::new(RwLock::new(player)),
             Arc::new(AtomicU64::new(0)),
@@ -711,6 +763,7 @@ mod tests {
         let (events, event_rx) = crossbeam_channel::bounded(8);
         let (mut backend, _) = LiveBackend::new(
             Library::new(),
+            History::new(),
             player.clone(),
             Arc::new(RwLock::new(player)),
             Arc::new(AtomicU64::new(0)),
@@ -750,6 +803,7 @@ mod tests {
             current: Some(0),
             repeat: RepeatMode::All,
             shuffle: true,
+            history: Vec::new(),
             volume: 42,
             muted: true,
             position_ms: 123_456,
@@ -785,5 +839,127 @@ mod tests {
         let file = library_file(&library);
         assert_eq!(file.version, 1);
         assert!(file.tracks.is_empty());
+    }
+
+    #[test]
+    fn playing_a_track_records_it_newest_first_and_persists_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut library = Library::new();
+        for name in ["a", "b"] {
+            let id = TrackId(name.to_owned());
+            library.tracks.insert(
+                id.clone(),
+                track_at(&id, &dir.path().join(format!("{name}.mp3"))),
+            );
+        }
+        let (mut backend, events) = backend_for(library, idle_player(), dir.path());
+
+        let a = TrackId("a".to_owned());
+        let b = TrackId("b".to_owned());
+        events
+            .send(PlaybackEvent::TrackChanged {
+                id: a.clone(),
+                index: 0,
+            })
+            .expect("send a");
+        events
+            .send(PlaybackEvent::TrackChanged {
+                id: b.clone(),
+                index: 1,
+            })
+            .expect("send b");
+        backend.drain_events();
+
+        assert_eq!(backend.history(), &[b.clone(), a.clone()]);
+        assert_eq!(backend.state_file().history, vec![b.clone(), a.clone()]);
+
+        // Replaying the older track moves it back to the front, no duplicate.
+        events
+            .send(PlaybackEvent::TrackChanged {
+                id: a.clone(),
+                index: 0,
+            })
+            .expect("replay a");
+        backend.drain_events();
+        assert_eq!(backend.history(), &[a.clone(), b.clone()]);
+        assert_eq!(backend.state_file().history, vec![a, b]);
+    }
+
+    #[test]
+    fn deleting_a_track_drops_its_history_entry() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("gone.mp3");
+        std::fs::write(&file, b"not really audio").expect("fixture");
+        let id = TrackId("gone".to_owned());
+        let mut library = Library::new();
+        library.tracks.insert(id.clone(), track_at(&id, &file));
+        let (mut backend, events, _host) = backend_with_host(
+            library,
+            History::from_ids(vec![id.clone()]),
+            idle_player(),
+            dir.path(),
+        );
+
+        events
+            .send(PlaybackEvent::TrackDeleted { id: id.clone() })
+            .expect("send delete ack");
+        backend.drain_events();
+
+        assert!(backend.history().is_empty(), "history kept a deleted track");
+        assert_eq!(backend.state_file().history, Vec::new());
+    }
+
+    #[test]
+    fn removing_a_folder_drops_its_history_entries() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let folder = FolderId(r"c:\music".to_owned());
+        let id = TrackId(r"c:\music\a.mp3".to_owned());
+        let mut library = Library::new();
+        library.folders.push(music_core::Folder {
+            id: folder.clone(),
+            path: r"C:\Music".to_owned(),
+            unavailable: false,
+        });
+        library
+            .tracks
+            .insert(id.clone(), track_at(&id, &dir.path().join("a.mp3")));
+        let (mut backend, _events, host) = backend_with_host(
+            library,
+            History::from_ids(vec![id]),
+            idle_player(),
+            dir.path(),
+        );
+
+        host.send(HostRequest::RemoveFolder(folder))
+            .expect("send remove folder");
+        backend.drain_events();
+
+        assert!(
+            backend.history().is_empty(),
+            "history kept a removed folder"
+        );
+        assert!(backend.library().folders.is_empty());
+    }
+
+    #[test]
+    fn cleaning_missing_tracks_drops_their_history_entries() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let id = TrackId(r"c:\music\missing.mp3".to_owned());
+        let mut library = Library::new();
+        library
+            .tracks
+            .insert(id.clone(), track_at(&id, &dir.path().join("missing.mp3")));
+        library.set_problem(&id, TrackProblem::Missing);
+        let (mut backend, _events, host) = backend_with_host(
+            library,
+            History::from_ids(vec![id]),
+            idle_player(),
+            dir.path(),
+        );
+
+        host.send(HostRequest::CleanMissing).expect("send clean");
+        backend.drain_events();
+
+        assert!(backend.history().is_empty(), "history kept a cleaned track");
     }
 }

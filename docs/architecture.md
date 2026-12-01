@@ -150,6 +150,8 @@ impl eframe::App for EframeApp {
 pub trait AppBackend: Send {
     fn library(&self) -> &Library;
     fn queue(&self) -> &Queue;
+    /// 最近播放的 id，最近在前（P22）。
+    fn history(&self) -> &[TrackId];
     fn player(&self) -> &PlayerState;
     fn position(&self) -> Duration;
     fn scan_progress(&self) -> ScanProgress;
@@ -562,12 +564,16 @@ UI ──SaveRequest──► 持久化线程(防抖, Library/State 两个文件
 // state.json —— version 1
 {
   "version": 1, "queue": ["d:\\music\\a.mp3"], "current": 0,
-  "repeat": "all", "shuffle": false, "volume": 72, "muted": false,
+  "repeat": "all", "shuffle": false,
+  "history": ["d:\\music\\a.mp3", "d:\\music\\b.mp3"],
+  "volume": 72, "muted": false,
   "position_ms": 0, "sort_key": "title", "sort_dir": "asc",
   "window": { "x": 200, "y": 160, "w": 900, "h": 600, "dpi": 96 },
   "maximized": false
 }
 ```
+
+`history`（P22）最近播放的 `TrackId`，最近在前、去重、最多 200 条；字段带 `#[serde(default)]`，旧文件缺这个键照样能读。加载时与队列同一套 sanitize：不在 `library.json` 里的 id 被丢弃（P20 思路），所以删歌/移除文件夹后不会留下死行。
 
 序列化约定：`TrackId`/`FolderId` 用 `#[serde(transparent)]`；`Option` 为 `null` 而非缺字段；`RepeatMode` `#[serde(rename_all = "lowercase")]`；`sort_dir` 为 `"asc"|"desc"`。
 
@@ -686,7 +692,7 @@ pub struct E2eSnapshot {
     pub duration_ms: Option<u64>,
     pub volume: u8,
     pub muted: bool,
-    pub view: ViewKind,             // All | Favorites | Queue
+    pub view: ViewKind,             // All | Favorites | History | Queue
     pub row_count: usize,
     pub rows: Vec<RowView>,         // 前 200 行
     pub scan: ScanProgress,         // scanning, done, total, failed_folders

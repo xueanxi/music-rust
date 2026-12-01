@@ -16,6 +16,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::error::RepoError;
+use crate::history::History;
 use crate::model::{LibraryFile, RepeatMode, StateFile, TrackId, WindowState};
 use crate::ports::{AtomicWriter, LibraryRepo, StateRepo};
 
@@ -261,7 +262,8 @@ fn sanitize_library(mut library: LibraryFile) -> LibraryFile {
 
 /// P20: drop queue entries that are not in the library, keeping the current
 /// track (not its old index) when it survives. Duplicates are dropped too, so the
-/// restored queue satisfies the §4.3 invariant.
+/// restored queue satisfies the §4.3 invariant. P22 applies the same rule to the
+/// recency list, so a deleted file never comes back as a history row.
 fn sanitize_state(mut state: StateFile, library_ids: &HashSet<TrackId>) -> StateFile {
     let current_id = state
         .current
@@ -271,6 +273,9 @@ fn sanitize_state(mut state: StateFile, library_ids: &HashSet<TrackId>) -> State
         .queue
         .retain(|id| library_ids.contains(id) && seen.insert(id.clone()));
     state.current = current_id.and_then(|id| state.queue.iter().position(|queued| *queued == id));
+    let mut history = History::from_ids(std::mem::take(&mut state.history));
+    history.retain(|id| library_ids.contains(id));
+    state.history = history.ids().to_vec();
     state
 }
 
@@ -290,6 +295,7 @@ fn empty_state() -> StateFile {
         current: None,
         repeat: RepeatMode::Off,
         shuffle: false,
+        history: Vec::new(),
         volume: 72,
         muted: false,
         position_ms: 0,

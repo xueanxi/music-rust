@@ -141,6 +141,10 @@ pub struct StateFile {
     pub current: Option<usize>,
     pub repeat: RepeatMode,
     pub shuffle: bool,
+    /// Recently played ids, most recent first, at most [`crate::HISTORY_CAP`].
+    /// `default` keeps files written before P22 readable.
+    #[serde(default)]
+    pub history: Vec<TrackId>,
     pub volume: u8,
     pub muted: bool,
     pub position_ms: u64,

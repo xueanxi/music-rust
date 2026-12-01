@@ -88,6 +88,7 @@ pub struct TableOutput {
 pub enum Empty {
     All,
     Favorites,
+    History,
     Queue,
     Search,
 }
@@ -97,18 +98,21 @@ impl Empty {
         match self {
             Self::All => "还没有歌曲",
             Self::Favorites => "还没有收藏。点行首的 ♡ 收藏当前歌曲。",
+            Self::History => "还没有播放记录。双击任意歌曲开始播放。",
             Self::Queue => "队列是空的。双击任意歌曲开始播放。",
             Self::Search => "没有匹配的歌曲",
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut Ui,
     rows: &[Row<'_>],
     selected: Option<&TrackId>,
     sort: SortKey,
     dir: SortDir,
+    sortable: bool,
     empty: Empty,
     scroll_to: Option<usize>,
 ) -> TableOutput {
@@ -148,18 +152,24 @@ pub fn show(
                 right_label(ui, "#", theme::TEXT_WEAK);
             });
             header.col(|ui| {
-                if sort_header(ui, "标题", SortKey::Title, sort, dir) {
+                if !sortable {
+                    plain_header(ui, "标题");
+                } else if sort_header(ui, "标题", SortKey::Title, sort, dir) {
                     sort_clicked = Some(SortKey::Title);
                 }
             });
             header.col(|ui| {
-                if sort_header(ui, "艺术家", SortKey::Artist, sort, dir) {
+                if !sortable {
+                    plain_header(ui, "艺术家");
+                } else if sort_header(ui, "艺术家", SortKey::Artist, sort, dir) {
                     sort_clicked = Some(SortKey::Artist);
                 }
             });
             header.col(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if sort_header(ui, "时长", SortKey::Duration, sort, dir) {
+                    if !sortable {
+                        plain_header(ui, "时长");
+                    } else if sort_header(ui, "时长", SortKey::Duration, sort, dir) {
                         sort_clicked = Some(SortKey::Duration);
                     }
                 });
@@ -303,6 +313,19 @@ fn empty_state(ui: &mut Ui, empty: Empty, output: &mut TableOutput) {
                 }
             }
         },
+    );
+}
+
+/// A header cell for a view whose order is fixed: no arrow, no click target,
+/// so the sort state cannot change from a list that ignores it (`docs/ui.md` §5.2).
+fn plain_header(ui: &mut Ui, label: &str) {
+    ui.add(
+        Label::new(
+            RichText::new(label)
+                .size(theme::FONT_DETAIL)
+                .color(theme::TEXT_WEAK),
+        )
+        .selectable(false),
     );
 }
 

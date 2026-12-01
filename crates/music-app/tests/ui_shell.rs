@@ -6,7 +6,7 @@
 use egui::{Event, Modifiers, PointerButton};
 use egui_kittest::{kittest::Queryable, Harness};
 use music_app::ui::theme;
-use music_app::{App, AppBackend, FakeBackend, UiState};
+use music_app::{App, AppBackend, FakeBackend, SortDir, SortKey, UiState};
 use music_core::{Command, PlaybackEvent, TrackId, ViewKind};
 
 const ROW_CLEAR: &str = "晴天 - 周杰伦 - 4:29";
@@ -748,4 +748,129 @@ fn trash_button_is_present_in_all_three_views() {
     harness.run();
     assert_eq!(harness.state().state().view, ViewKind::Queue);
     assert!(present(&harness, "删除 晴天"), "queue view");
+}
+
+// ---------------------------------------------------------------------------
+// T15 — 最近播放 (P22)
+// ---------------------------------------------------------------------------
+
+fn track_label(title: &str, artist: &str, duration: &str) -> String {
+    format!("{title} - {artist} - {duration}")
+}
+
+fn history_state() -> UiState {
+    UiState {
+        view: ViewKind::History,
+        ..UiState::default()
+    }
+}
+
+#[test]
+fn sidebar_puts_history_between_favorites_and_the_queue() {
+    let mut harness = harness();
+    harness.run();
+
+    let top = |harness: &Harness<'_, App>, label: &str| {
+        harness
+            .get_all_by_label(label)
+            .map(|node| node.rect().top())
+            .fold(f32::INFINITY, f32::min)
+    };
+    let all = top(&harness, "全部歌曲");
+    let favorites = top(&harness, "收藏");
+    let history = top(&harness, "最近播放");
+    let queue = top(&harness, "播放队列");
+    assert!(
+        all < favorites && favorites < history && history < queue,
+        "sidebar order must be all < favorites < history < queue, got {all}/{favorites}/{history}/{queue}"
+    );
+}
+
+#[test]
+fn history_view_lists_the_most_recently_played_first() {
+    let backend = FakeBackend::sample().with_history(vec![
+        TrackId(r"d:\music\03 稻香.mp3".to_owned()),
+        TrackId(r"d:\music\01 晴天.mp3".to_owned()),
+    ]);
+    let mut harness = harness_with(
+        App::new(Box::new(backend), history_state()),
+        egui::vec2(900.0, 600.0),
+    );
+    harness.run();
+
+    assert!(present(&harness, "2 首"), "history row count missing");
+    let row_top = |harness: &Harness<'_, App>, label: &str| {
+        harness
+            .get_all_by_label(label)
+            .next()
+            .unwrap_or_else(|| panic!("no row labelled {label}"))
+            .rect()
+            .top()
+    };
+    let newest = row_top(&harness, &track_label("稻香", "周杰伦", "3:43"));
+    let older = row_top(&harness, &track_label("晴天", "周杰伦", "4:29"));
+    assert!(
+        newest < older,
+        "the most recent track must be the first row"
+    );
+}
+
+#[test]
+fn history_header_does_not_offer_sorting() {
+    let backend = FakeBackend::sample().with_history(vec![
+        TrackId(r"d:\music\03 稻香.mp3".to_owned()),
+        TrackId(r"d:\music\01 晴天.mp3".to_owned()),
+    ]);
+    let mut harness = harness_with(
+        App::new(
+            Box::new(backend),
+            UiState {
+                sort_key: SortKey::Artist,
+                sort_dir: SortDir::Desc,
+                ..history_state()
+            },
+        ),
+        egui::vec2(900.0, 600.0),
+    );
+    harness.run();
+
+    assert!(
+        !present(&harness, "标题 ▲") && !present(&harness, "标题 ▼"),
+        "a fixed-order view must not paint a sort arrow"
+    );
+    // A plain header is not a click target: clicking it keeps the saved sort.
+    if let Some(node) = harness.get_all_by_label("标题").next() {
+        node.click();
+    }
+    harness.run();
+    assert_eq!(harness.state().state().sort_key, SortKey::Artist);
+    assert_eq!(harness.state().state().sort_dir, SortDir::Desc);
+}
+
+#[test]
+fn double_click_in_history_queues_the_view_from_that_row() {
+    let ids = vec![
+        TrackId(r"d:\music\03 稻香.mp3".to_owned()),
+        TrackId(r"d:\music\01 晴天.mp3".to_owned()),
+        TrackId(r"d:\music\02 夜空中最亮的星.mp3".to_owned()),
+    ];
+    let backend = FakeBackend::sample().with_history(ids.clone());
+    let mut harness = harness_with(
+        App::new(Box::new(backend), history_state()),
+        egui::vec2(900.0, 600.0),
+    );
+    harness.run();
+
+    double_click(&mut harness, &track_label("晴天", "周杰伦", "4:29"));
+    harness.run();
+
+    let commands = harness.state_mut().take_commands();
+    match commands.first() {
+        Some(Command::SetQueue { items, start }) => {
+            assert_eq!(items, &ids, "history order must become the queue order");
+            assert_eq!(*start, 1, "playback must start at the double-clicked row");
+        }
+        other => panic!("expected SetQueue first, got {other:?}: {commands:?}"),
+    }
+    assert!(matches!(commands.get(1), Some(Command::Play)));
 }

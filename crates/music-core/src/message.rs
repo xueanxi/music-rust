@@ -122,6 +122,8 @@ pub enum SaveRequest {
 pub enum ViewKind {
     All,
     Favorites,
+    /// Recently played tracks, newest first (decisions.md P22).
+    History,
     Queue,
 }
 
