@@ -40,6 +40,7 @@ pub struct Host {
     shutdown_done: bool,
     autoplay_done: bool,
     fonts_ready: bool,
+    atlas_budget: crate::ui::theme::AtlasBudget,
     window_ready: bool,
     hwnd: usize,
     // --- MUSIC_PERF=1 only (docs/testing.md §8) ---
@@ -64,6 +65,7 @@ impl Host {
             shutdown_done: false,
             autoplay_done: false,
             fonts_ready: false,
+            atlas_budget: crate::ui::theme::AtlasBudget::new(),
             window_ready: false,
             hwnd: 0,
             perf: crate::perf::Perf::new(Instant::now()),
@@ -415,6 +417,23 @@ impl eframe::App for Host {
             crate::ui::theme::setup_fonts(ui.ctx());
             crate::ui::theme::apply_style(ui.ctx());
             self.fonts_ready = true;
+        } else {
+            // egui never shrinks its glyph atlas; cap it so a long CJK
+            // library at 200% DPI cannot pin tens of MB (theme.rs).
+            let size = ui.ctx().fonts(|fonts| fonts.font_image_size());
+            if self.atlas_budget.should_rebuild(size, Instant::now()) {
+                let before = crate::ui::theme::atlas_bytes(size);
+                let variant = self.atlas_budget.variant();
+                if crate::ui::theme::rebuild_fonts(ui.ctx(), variant) {
+                    info!(
+                        before_mb = before as f64 / (1024.0 * 1024.0),
+                        cap_mb = crate::ui::theme::ATLAS_CAP_BYTES as f64 / (1024.0 * 1024.0),
+                        variant,
+                        "font atlas over cap; rebuilding"
+                    );
+                    ui.ctx().request_repaint();
+                }
+            }
         }
         let close = ui.ctx().input(|input| input.viewport().close_requested());
         if close && !self.shutdown_done {

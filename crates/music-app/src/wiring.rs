@@ -3,7 +3,7 @@
 //!
 //! Nothing here creates a window; the host does that through eframe.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -73,6 +73,7 @@ pub fn build(config: &AppConfig) -> Built {
     if state.window.w == 0 || state.window.h == 0 {
         state.window = default_state().window;
     }
+    migrate_window_once(&mut state, &data_dir, read_only, &repo);
 
     let mut library = Library::from_file(library_file);
     // P20: drop queue ids whose tracks are gone.
@@ -185,8 +186,8 @@ pub fn default_state() -> StateFile {
         window: WindowState {
             x: 0,
             y: 0,
-            w: 900,
-            h: 600,
+            w: music_platform::DEFAULT_WINDOW_W as u32,
+            h: music_platform::DEFAULT_WINDOW_H as u32,
             dpi: 96,
         },
         maximized: false,
@@ -195,3 +196,113 @@ pub fn default_state() -> StateFile {
 
 /// Poll interval for the E2E snapshot file (architecture.md §10.5).
 pub const E2E_INTERVAL: Duration = Duration::from_millis(100);
+/// Marker written once the pre-P25 default geometry has been replaced.
+const WINDOW_GEOMETRY_MARKER: &str = ".window-720x480";
+
+/// Shrink the saved window to the 720×480 default exactly once per data
+/// directory (P25).
+///
+/// Changing only `DEFAULT_WINDOW_W/H` would do nothing for an existing profile:
+/// `restore_rect` honours the saved rectangle. The marker makes the migration
+/// once-only, so a later resize is saved and kept — the next launch sees the
+/// marker and leaves the window alone.
+fn migrate_window_once(
+    state: &mut StateFile,
+    data_dir: &Path,
+    read_only: bool,
+    repo: &dyn StateRepo,
+) {
+    let marker = data_dir.join(WINDOW_GEOMETRY_MARKER);
+    if marker.exists() {
+        return;
+    }
+    let scale = f64::from(state.window.dpi.max(96)) / 96.0;
+    let w = (f64::from(music_platform::MIN_WINDOW_POINTS_W) * scale).round() as u32;
+    let h = (f64::from(music_platform::MIN_WINDOW_POINTS_H) * scale).round() as u32;
+    let changed = state.window.w != w || state.window.h != h;
+    state.window.w = w;
+    state.window.h = h;
+    if !read_only {
+        if changed {
+            // Persist before the marker: if this process dies before the
+            // debounced state push, the next launch must still see the new
+            // geometry (otherwise the marker would keep the old large window).
+            if let Err(err) = repo.save(state) {
+                warn!(%err, "could not persist the migrated window; retrying next launch");
+                return;
+            }
+        }
+        if let Err(err) = std::fs::write(&marker, b"1\n") {
+            warn!(%err, path = %marker.display(), "could not write window migration marker");
+        }
+    }
+    info!(
+        w = state.window.w,
+        h = state.window.h,
+        dpi = state.window.dpi,
+        "window migrated to the 720x480 default"
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn saved(w: u32, h: u32, dpi: u32) -> StateFile {
+        let mut state = default_state();
+        state.window = WindowState {
+            x: 100,
+            y: 100,
+            w,
+            h,
+            dpi,
+        };
+        state
+    }
+
+    #[test]
+    fn migration_shrinks_once_at_96_dpi() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = music_core::JsonRepo::new(dir.path(), Win32Writer::new());
+        let mut state = saved(900, 600, 96);
+        migrate_window_once(&mut state, dir.path(), false, &repo);
+        assert_eq!((state.window.w, state.window.h), (720, 480));
+        assert!(dir.path().join(WINDOW_GEOMETRY_MARKER).exists());
+        let reloaded = StateRepo::load(&repo).unwrap();
+        assert_eq!((reloaded.window.w, reloaded.window.h), (720, 480));
+    }
+
+    #[test]
+    fn migration_in_read_only_keeps_the_shrink_in_memory_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = music_core::JsonRepo::new(dir.path(), Win32Writer::new());
+        let mut state = saved(900, 600, 96);
+        migrate_window_once(&mut state, dir.path(), true, &repo);
+        assert_eq!((state.window.w, state.window.h), (720, 480));
+        assert!(!dir.path().join(WINDOW_GEOMETRY_MARKER).exists());
+    }
+
+    #[test]
+    fn an_already_default_window_still_gets_the_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = music_core::JsonRepo::new(dir.path(), Win32Writer::new());
+        let mut state = saved(720, 480, 96);
+        migrate_window_once(&mut state, dir.path(), false, &repo);
+        assert_eq!((state.window.w, state.window.h), (720, 480));
+        assert!(dir.path().join(WINDOW_GEOMETRY_MARKER).exists());
+    }
+
+    #[test]
+    fn migration_keeps_the_saved_geometry_after_the_marker_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = music_core::JsonRepo::new(dir.path(), Win32Writer::new());
+        let mut state = saved(1763, 1069, 192);
+        migrate_window_once(&mut state, dir.path(), false, &repo);
+        assert_eq!((state.window.w, state.window.h), (1440, 960));
+
+        state.window.w = 1600;
+        state.window.h = 1000;
+        migrate_window_once(&mut state, dir.path(), false, &repo);
+        assert_eq!((state.window.w, state.window.h), (1600, 1000));
+    }
+}

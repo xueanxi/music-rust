@@ -36,6 +36,7 @@ pub use window::{
     physical_to_logical, place_window, place_window_raw, process_window_rect, rect_to_points,
     rect_touches_any_work_area, restore_rect, set_app_user_model_id, set_dpi_awareness,
     show_no_activate, window_dpi, window_placement, window_placement_raw, window_rect,
-    window_rect_raw, window_scale, WindowPlacement, MIN_WINDOW_POINTS_H, MIN_WINDOW_POINTS_W,
+    window_rect_raw, window_scale, WindowPlacement, DEFAULT_WINDOW_H, DEFAULT_WINDOW_W,
+    MIN_WINDOW_POINTS_H, MIN_WINDOW_POINTS_W,
 };
 pub use wma::{WmaFactory, WmaSource};

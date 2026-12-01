@@ -31,14 +31,18 @@ pub const DWMWA_DARK_MODE: u32 = 20;
 /// Pre-20H1 attribute number with the same meaning.
 pub const DWMWA_DARK_MODE_FALLBACK: u32 = 19;
 
-/// Minimum window size, logical points (ui.md §2: "默认 900×600，最小 720×480").
+/// Minimum window size, logical points (ui.md §2: "默认 720×480，最小 720×480").
 /// It is converted to physical pixels for the monitor that hosts the window, so
 /// the UI never becomes smaller than the 720-point layout it was designed for.
 pub const MIN_WINDOW_POINTS_W: i32 = 720;
 pub const MIN_WINDOW_POINTS_H: i32 = 480;
 /// Fallback used when no geometry can be trusted (P13.2 ④ / §10.2).
-pub const DEFAULT_WINDOW_W: i32 = 900;
-pub const DEFAULT_WINDOW_H: i32 = 600;
+///
+/// This is also the default for a fresh profile. It equals the minimum so the
+/// first window is as small as the layout supports, which keeps the 200% DPI
+/// pixel count (and the GL/egui buffers that scale with it) down (P25).
+pub const DEFAULT_WINDOW_W: i32 = 720;
+pub const DEFAULT_WINDOW_H: i32 = 480;
 /// Fraction of the window that must land on some working area (P13.2 ②).
 pub const MIN_VISIBLE_FRACTION: f64 = 0.30;
 /// Title-bar height at 96 DPI; scaled for the monitor DPI.
@@ -813,11 +817,11 @@ mod tests {
                 expected: Rect::new(510, 220, 900, 600),
             },
             Case {
-                name: "no monitors falls back to 900x600",
+                name: "no monitors falls back to 720x480",
                 state: state(-5000, -5000, 900, 600, 96, true),
                 monitors: MonitorList::default(),
                 env: None,
-                expected: Rect::new(0, 0, 900, 600),
+                expected: Rect::new(0, 0, 720, 480),
             },
         ];
 

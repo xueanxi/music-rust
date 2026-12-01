@@ -75,7 +75,7 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | **P12.1** | 「移除文件夹」「清理失效项」**只能修改 `data/library.json`**；`music-core` 不依赖任何文件删除/写入 API（`walkdir` 与 `File::open` 只读）。由 `remove_folder_leaves_disk_untouched` 测试（前后 sha256 清单比对）保证 |
 | **P13** | 退出恢复：队列、当前曲目（进度归零）、音量、静音、排序、窗口位置/尺寸/最大化；**不自动播放** |
 | **P13.1** | `state.json` 与 Win32 一律**物理像素**；`ui.md` 的尺寸是逻辑 pt；换算只发生在 `music-platform/src/window.rs`（`dpi_to_scale` / `rect_to_points` / `min_window_size`） |
-| **P13.2** | 窗口恢复判定表：① 上次最大化 → 以最大化恢复，忽略矩形；② 否则矩形与所有显示器工作区求交，交面积 <30% 或标题栏不可见 → 平移到最近显示器居中；③ w/h clamp 到目标显示器 DPI 下的 720×480 **逻辑 pt**（120 DPI → 900×600，192 DPI → 1440×960），且不超过工作区；④ 恢复后 `GetWindowRect` 自检，失败回退 900×600 居中。`MUSIC_WINDOW_POS` 若存在，**在读取 state 之后覆盖位置**（物理像素），并跳过自检回退 |
+| **P13.2** | 窗口恢复判定表：① 上次最大化 → 以最大化恢复，忽略矩形；② 否则矩形与所有显示器工作区求交，交面积 <30% 或标题栏不可见 → 平移到最近显示器居中；③ w/h clamp 到目标显示器 DPI 下的 720×480 **逻辑 pt**（120 DPI → 900×600，192 DPI → 1440×960），且不超过工作区；④ 恢复后 `GetWindowRect` 自检，失败回退 720×480 居中。`MUSIC_WINDOW_POS` 若存在，**在读取 state 之后覆盖位置**（物理像素），并跳过自检回退 |
 | **P13.3** | 混合 DPI 拖拽：winit 0.30 的 `WM_DPICHANGED` 处理按自己算的矩形 + `MonitorFromWindow` nudge 重摆窗口，跨 125%/200% 边界时会让窗口骑跨边界并反复触发缩放（winit #4600 / #4573 / #4041，0.30.13 未修）。`music-platform::install_dpi_drag_fix` 对主窗口做 wndproc 子类化，**仅在拖动期间**（`WM_ENTERSIZEMOVE`..`WM_EXITSIZEMOVE`）把窗口摆回 `lParam` 的建议矩形（Microsoft 的 `WM_DPICHANGED` 契约）；非拖动路径（`place_window`、恢复、`MUSIC_WINDOW_POS`）不改行为 |
 | **P14** | 关闭窗口即退出，无托盘、无驻留 |
 | **P15** | 单实例，键为 `Local\music-rust-{sha1(data_dir)}`；细节见 T18 |
@@ -88,6 +88,7 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | **P22** | 「最近播放」= 历史播放列表：播放线程确认打开曲目（`TrackChanged`）即记一条，**每首只留一条**，重复播放移到最前；上限 **200 首不同歌曲**，满了静默丢最旧，不提示；顺序固定“最近在前”，**不参与列头排序**（列头不可点）；双击按 P5 把当前视图（过滤后）整体成队列并从该行往下播；**没有**清空入口，只能靠 200 条自然淘汰或删歌；记录持久化在 `state.json` 的 `history`；加载时丢弃不在曲库里的 id（同 P20 思路），删歌/移除文件夹/清理失效项后立刻瘦身；行内操作与其他视图一致（♡ 与 🗑 都在） |
 | **P23** | 右键歌曲行 → **直接**打开「编辑歌曲信息」弹窗（不是上下文菜单），只改标题/艺术家，默认填入当前值；`放弃`/`Esc` 不写盘，`保存`/`Enter` 写回原文件。写标签走播放线程握手：当前曲目先 flush + `close` 解码器，避免 `id3`/ASF 重写移动数据时读到半截文件；保存期间该曲目进入 Idle，**不自动续播**。格式：MP3 ID3v2.4（保留其他帧、移除 ID3v1）、WAV `LIST/INFO` 的 `INAM`/`IART`（保留其他 INFO 子块与音频块；UTF-8 + NUL）、WMA ASF Content Description（保留其余 3 个字段、更新头大小/对象数/File Properties 文件大小）。成功：更新内存行与 `library.json`，清除该行的 `MetaUnreadable`，提示 `已保存：<文件名>`；失败：原行与文件都不变，提示 `保存失败：<文件名>（<错误>）`。标题 trim 后不能为空；艺术家可为空（清除该字段）。缺失行右键只提示、不打开。写失败时临时文件删除，原文件保持字节不变 |
 | **P24** | 歌曲列表在「艺术家」与「时长」之间显示「文件大小」列：扫描时读取文件字节数并随 `library.json` 持久化，重扫与标签写回后刷新；B/KB/MB/GB 按 1024 进制、保留一位小数（B 不带小数）；缺失行显示「缺失」，未知显示「--」；列头可排序（`sort_key = "size"`），`None` 永远排最后 |
+| **P25** | 默认窗口 **720×480**（与最小尺寸相同）。新建 profile 直接按此开窗；已有 `state.json` 在首次运行本版本时，按保存的 DPI 把窗口缩到 720×480 逻辑点，并在数据目录写一次 `.window-720x480` 标记；之后用户再调整尺寸不再覆盖。目的：200% DPI 下省掉约 0.5 MP 的 GL/egui 缓冲（125% 实测 900×600→720×480 约 −1.6 MB；192 DPI 按实测 5.3 MB/MP 估，1763×1069→1440×960 约 −2.7 MB）。 |
 
 ## 3. 技术决策
 
@@ -117,6 +118,7 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | **T22** | WAV：解码复用 `SymphoniaSource`（`wav`+`pcm` feature），只换 probe hint；时长读 `data` 大小与 `byte_rate`，不解码；扫描扩展名由 `SourceFactory::extensions` 汇总后注入 `FsWalker`/`ThreadedScanner`，`music-core` 不出现任何格式名 |
 | **T23** | WMA：解码走 Windows Media Foundation `IMFSourceReader`（`wav`/`pcm` 不引入第三方库），输出 16-bit PCM 后转 f32；ASF 头由 `music-codec/src/asf.rs` 解析，扫描不碰 COM；`MFStartup` 进程一次、SourceReader 只在播放线程（MTA）创建；seek 后按首包时间戳丢弃到目标位置；`music-platform/src/wma.rs` 属桌面 glue，排除覆盖率统计，由 5 个解码测试 + WMA E2E 覆盖 |
 | **T24** | 删除歌曲：行尾垃圾桶 → 二次确认（危险红）→ `Command::DeleteTrack`；播放线程先 `Transport::close()` 释放文件句柄，再从队列移除并回 `TrackDeleted`；backend 收到 ack 后 `remove_file`、删曲库/收藏并保存。当前曲目删除后停在 Idle，不自动跳下一首；删除失败（权限/占用）保留曲库行并提示，避免“列表没了文件还在” |
+| **T25** | 字体图集上限：每帧读 `font_image_size()`，RGBA 超过 **4 MiB** 且距上次重建 ≥5 s，就用 1 ulp 的 `FontTweak.scale` 重新 `set_fonts`（egui 只在字体定义变化时重建，`FontData::eq` 先比 tweak，不会 memcmp 20 MB 字体），清空图集后只重栅格化可见字形。实测 200% DPI、2654 个汉字 × 3 个字号可涨到 16384×512 = **32 MB**；一屏 10–20 行约 2 MB，50 行 4 MB，故 4 MiB 约留两屏余量。代价：重建帧 1–3 ms，快速滚动时最多每 5 s 一次。测试：`crates/music-app/tests/atlas.rs` + `theme::tests`。 |
 
 
 ## 4. 关键规则

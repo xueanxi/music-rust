@@ -5,6 +5,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use egui::{
     Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Margin, TextStyle,
@@ -87,6 +88,63 @@ pub const GAP_L: f32 = 16.0;
 /// Text-symbol fallback (`♡`, `⚠`, `▲`/`▼` on builds where YaHei lacks them).
 pub const SYMBOL_FONT: &str = r"C:\Windows\Fonts\seguisym.ttf";
 
+/// Largest glyph atlas we keep, in bytes (RGBA, CPU side).
+///
+/// egui never shrinks its atlas by itself: it only clears when the texture is
+/// over 80% of a 16k-tall (1 GiB) atlas. At 200% DPI a fully scrolled CJK
+/// library reached 32 MB in the probe, which dominates the app's private
+/// working set. One screenful at 200% is ~2 MB (10–20 rows), so 4 MiB leaves
+/// about two screens of headroom and bounds the atlas at 4 MB.
+pub const ATLAS_CAP_BYTES: usize = 4 * 1024 * 1024;
+
+/// Minimum time between two atlas rebuilds, so fast scrolling cannot force a
+/// re-rasterisation on every frame.
+pub const ATLAS_REBUILD_COOLDOWN: Duration = Duration::from_secs(5);
+
+/// Bytes occupied by an RGBA atlas of `size`.
+pub fn atlas_bytes([w, h]: [usize; 2]) -> usize {
+    w.saturating_mul(h).saturating_mul(4)
+}
+
+/// Decides when the glyph atlas has grown past [`ATLAS_CAP_BYTES`].
+///
+/// Rebuilding re-registers the same fonts with a one-ulp scale nudge: egui
+/// compares font definitions before reloading, and the nudge is the cheap,
+/// visually invisible way to make them differ (`FontData::eq` short-circuits on
+/// the tweak, so it never memcmps the 20 MB font file). The next pass drops the
+/// old atlas and rasterises only what is on screen again.
+#[derive(Debug, Default)]
+pub struct AtlasBudget {
+    last_rebuild: Option<Instant>,
+    variant: bool,
+}
+
+impl AtlasBudget {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `true` when the caller should call [`rebuild_fonts`] now.
+    pub fn should_rebuild(&mut self, size: [usize; 2], now: Instant) -> bool {
+        if atlas_bytes(size) <= ATLAS_CAP_BYTES {
+            return false;
+        }
+        if let Some(last) = self.last_rebuild {
+            if now.saturating_duration_since(last) < ATLAS_REBUILD_COOLDOWN {
+                return false;
+            }
+        }
+        self.last_rebuild = Some(now);
+        self.variant = !self.variant;
+        true
+    }
+
+    /// The nudge state for the next [`rebuild_fonts`] call.
+    pub fn variant(&self) -> bool {
+        self.variant
+    }
+}
+
 /// Register the mmapped system CJK font without copying it.
 ///
 /// `msyh.ttc` goes first in the proportional family so Chinese text is shaped
@@ -94,11 +152,27 @@ pub const SYMBOL_FONT: &str = r"C:\Windows\Fonts\seguisym.ttf";
 /// it first there shadows egui's icon font, which turns `▶`/`⏸` into tofu, and
 /// it would also stop digits from using the monospace face.
 pub fn setup_fonts(ctx: &egui::Context) {
+    install_fonts(ctx, false);
+}
+
+/// Re-register the fonts to drop the accumulated glyph atlas (see
+/// [`AtlasBudget`]). Returns `false` when the system font is unavailable and
+/// nothing was installed.
+pub fn rebuild_fonts(ctx: &egui::Context, nudge: bool) -> bool {
+    install_fonts(ctx, nudge)
+}
+
+fn install_fonts(ctx: &egui::Context, nudge: bool) -> bool {
     let Some(font) = music_platform::font::load_system_cjk() else {
         tracing::warn!("falling back to egui default fonts; Chinese will render as boxes");
-        return;
+        return false;
     };
-    let data = FontData::from_blob(font.blob(), font.index);
+    let mut data = FontData::from_blob(font.blob(), font.index);
+    if nudge {
+        // One ulp: invisible at any font size, but makes the definitions differ
+        // from the installed set so `set_fonts` reloads them.
+        data.tweak.scale = 1.0 + f32::EPSILON;
+    }
     let mut fonts = FontDefinitions::default();
     fonts
         .font_data
@@ -128,6 +202,7 @@ pub fn setup_fonts(ctx: &egui::Context) {
     }
 
     ctx.set_fonts(fonts);
+    true
 }
 
 // ---------------------------------------------------------------------------
@@ -275,5 +350,30 @@ mod tests {
         assert_eq!(SMALL_BUTTON_W, 96.0);
         assert_eq!(POPOVER_W, 360.0);
         assert_eq!(DIALOG_W, 360.0);
+    }
+
+    #[test]
+    fn one_screen_at_200_percent_fits_the_cap() {
+        // 10 rows of CJK text at 2x measured 16384x32; 50 rows 16384x64.
+        assert!(atlas_bytes([16384, 32]) <= ATLAS_CAP_BYTES);
+        assert!(atlas_bytes([16384, 64]) <= ATLAS_CAP_BYTES);
+        assert!(atlas_bytes([16384, 96]) > ATLAS_CAP_BYTES);
+    }
+
+    #[test]
+    fn atlas_rebuild_is_rate_limited_and_toggles_the_nudge() {
+        let mut budget = AtlasBudget::new();
+        let t0 = Instant::now();
+        assert!(!budget.should_rebuild([16384, 32], t0));
+        assert!(budget.should_rebuild([16384, 128], t0));
+        assert!(budget.variant());
+
+        // Over the cap, but inside the cooldown: no second rebuild.
+        assert!(!budget.should_rebuild([16384, 128], t0 + ATLAS_REBUILD_COOLDOWN / 2));
+        assert!(budget.should_rebuild([16384, 128], t0 + ATLAS_REBUILD_COOLDOWN));
+        assert!(!budget.variant());
+
+        // Back under the cap: nothing to do, even after the cooldown.
+        assert!(!budget.should_rebuild([16384, 32], t0 + ATLAS_REBUILD_COOLDOWN * 2));
     }
 }
