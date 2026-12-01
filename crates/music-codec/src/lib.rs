@@ -18,6 +18,7 @@ pub mod pcm;
 pub mod skip_id3;
 pub mod symphonia_source;
 pub mod tags;
+mod text;
 pub mod wav;
 
 pub use asf::AsfReader;

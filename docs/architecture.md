@@ -17,7 +17,7 @@ music-app         egui 界面 + 装配 + 线程驱动（bin: music-rust）
 | crate | runtime 依赖（只允许这些） | dev 依赖 |
 |---|---|---|
 | `music-core` | `serde`(derive)、`serde_json`、`thiserror`、`walkdir`、`crossbeam-channel`、`tracing`、`unicode-normalization` | `tempfile`、`proptest` |
-| `music-codec` | `music-core`、`symphonia`、`id3`、`thiserror` | `tempfile`、`sha2` |
+| `music-codec` | `music-core`、`symphonia`、`id3`、`encoding_rs`、`thiserror` | `tempfile`、`sha2` |
 | `music-platform` | `music-core`、`windows`、`memmap2`、`tracing`、`serde`、`serde_json` | `tempfile` |
 | `music-app` | 上述三个、`eframe`、`egui`、`egui_extras`、`crossbeam-channel`、`serde`、`serde_json`、`tracing`、`tracing-appender`、`tracing-subscriber` | `egui_kittest`、`tempfile` |
 
@@ -708,8 +708,10 @@ symphonia 没有解码器，改由 Media Foundation 输出 16-bit PCM，再在 `
 1. `music-codec` 新增 `SourceFactory`；symphonia 支持的容器直接
    `SymphoniaSource::open(path, "<ext>", false)`，不支持的自己实现 `AudioSource`。
 2. 元数据：实现 `MetadataReader`，并在 `AudioTags` 里加一个分派分支；无标签返回
-   `NoTag`，有时长就返回 `TrackMeta.duration`。平台解码器（如 WMA 的 Media Foundation）
-   放在 `music-platform`，元数据仍放 `music-codec`，避免扫描线程被 COM 绑架。
+   `NoTag`，有时长就返回 `TrackMeta.duration`。文本值一律经 `text` 模块（原始字节走
+   `decode`，ID3 已按 Latin-1 解出的值走 `repair_latin1`），不要自己调
+   `from_utf8_lossy`。平台解码器（如 WMA 的 Media Foundation）放在 `music-platform`，
+   元数据仍放 `music-codec`，避免扫描线程被 COM 绑架。
 3. `music-app/src/wiring.rs` 的 `factories` 列表注册；`extensions` 自动从各工厂汇总，
    同时下发给 `FsWalker` 与 `ThreadedScanner`，所以扫描不必再改。
 4. 测试：容器解析/时长/seek/截断 + 扫描注册 + 一条进程级 E2E（扫描→播放→时长落盘）。

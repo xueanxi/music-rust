@@ -65,6 +65,9 @@ impl MetadataReader for AudioTags {
 }
 
 /// Reads ID3v2.2/2.3/2.4 tags (UTF-8 and UTF-16 with BOM) through the `id3` crate.
+///
+/// Frames that declare ISO-8859-1 but carry GBK (the common Chinese-tagger case) are
+/// repaired through [`crate::text::repair_latin1`] before they reach the library.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Id3Reader;
 
@@ -99,9 +102,9 @@ impl MetadataReader for Id3Reader {
         };
 
         Ok(TrackMeta {
-            title: non_empty(tag.title()),
+            title: tag_text(tag.title()),
             artist: first_artist(&tag),
-            album: non_empty(tag.album()),
+            album: tag_text(tag.album()),
             // Estimated from the first MPEG frame (Xing count or CBR length);
             // decodeability is still only proven on first play.
             duration: crate::duration::estimate(path),
@@ -112,13 +115,16 @@ impl MetadataReader for Id3Reader {
 /// ID3v2.4 allows a text frame to carry multiple null-separated values. The model has one artist
 /// string, so keep the first value (the list UI has nowhere to put the rest).
 fn first_artist(tag: &Tag) -> Option<String> {
-    tag.artists()
-        .and_then(|artists| artists.into_iter().find(|value| !value.is_empty()))
-        .map(str::to_owned)
+    let value = tag.artists()?.into_iter().find(|value| !value.is_empty())?;
+    tag_text(Some(value))
 }
 
-fn non_empty(value: Option<&str>) -> Option<String> {
-    value.filter(|value| !value.is_empty()).map(str::to_owned)
+/// Trimmed tag value, with legacy GBK hidden behind a Latin-1 declaration repaired.
+fn tag_text(value: Option<&str>) -> Option<String> {
+    let value = value?;
+    let repaired = crate::text::repair_latin1(value);
+    let value = repaired.as_deref().unwrap_or(value);
+    (!value.is_empty() && !crate::text::is_damage_only(value)).then(|| value.to_owned())
 }
 
 /// Rejects an ID3v2 header whose syncsafe size points past the end of the file.
@@ -252,6 +258,21 @@ mod tests {
         assert_eq!(meta.title.as_deref(), Some("夜空中最亮的星"));
         assert_eq!(meta.artist.as_deref(), Some("逃跑计划"));
         assert_eq!(meta.album.as_deref(), Some("世界"));
+    }
+
+    #[test]
+    fn reads_gbk_id3v23_that_declares_latin1() {
+        // Encoding byte 0x00 claims ISO-8859-1, but Chinese taggers wrote GBK behind it.
+        // Decoding by the declaration yields `ÎÒ¾ÍÔÚÄãÉí±ß`; the reader repairs it.
+        let title = [
+            0x00, 0xce, 0xd2, 0xbe, 0xcd, 0xd4, 0xda, 0xc4, 0xe3, 0xc9, 0xed, 0xb1, 0xdf,
+        ];
+        let artist = [0x00, 0xc8, 0xce, 0xcf, 0xcd, 0xc6, 0xeb];
+        let tag = tag_bytes(3, &[("TIT2", &title), ("TPE1", &artist)]);
+        let (_dir, path) = write_mp3(&tag);
+        let meta = Id3Reader.read(&path).unwrap();
+        assert_eq!(meta.title.as_deref(), Some("我就在你身边"));
+        assert_eq!(meta.artist.as_deref(), Some("任贤齐"));
     }
 
     #[test]

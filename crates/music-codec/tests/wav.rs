@@ -56,7 +56,22 @@ fn info_chunk(tags: &[(&str, &str)]) -> Vec<u8> {
     body
 }
 
+fn info_chunk_raw(tags: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut body = b"INFO".to_vec();
+    for (id, value) in tags {
+        let mut text = value.to_vec();
+        text.push(0);
+        chunk(&mut body, id.as_bytes().try_into().unwrap(), &text);
+    }
+    body
+}
+
 fn wav_bytes(spec: Spec, tags: &[(&str, &str)]) -> Vec<u8> {
+    let info = (!tags.is_empty()).then(|| info_chunk(tags));
+    wav_bytes_with_list(spec, info.as_deref())
+}
+
+fn wav_bytes_with_list(spec: Spec, info: Option<&[u8]>) -> Vec<u8> {
     let frames = (spec.rate as f32 * spec.seconds) as usize;
     let block = spec.channels * spec.bits / 8;
     let mut fmt = Vec::new();
@@ -91,8 +106,8 @@ fn wav_bytes(spec: Spec, tags: &[(&str, &str)]) -> Vec<u8> {
     let mut body = Vec::new();
     body.extend_from_slice(b"WAVE");
     chunk(&mut body, b"fmt ", &fmt);
-    if !tags.is_empty() {
-        chunk(&mut body, b"LIST", &info_chunk(tags));
+    if let Some(info) = info {
+        chunk(&mut body, b"LIST", info);
     }
     chunk(&mut body, b"data", &data);
 
@@ -234,6 +249,28 @@ fn reader_reports_duration_and_list_info_tags() {
 
     let tags = AudioTags::new().read(&path).expect("dispatched to wav");
     assert_eq!(tags.title.as_deref(), Some("Wav Title"));
+}
+
+#[test]
+fn reader_decodes_gbk_list_info_titles() {
+    // `LIST/INFO` has no encoding field; Chinese taggers write GBK. `倒数` and `邓紫棋`
+    // in GBK must not reach the UI as `U+FFFD` replacement characters.
+    let dir = tempfile::tempdir().unwrap();
+    let info = info_chunk_raw(&[
+        ("INAM", &[0xb5, 0xb9, 0xca, 0xfd]),
+        (
+            "IART",
+            &[
+                0x47, 0x2e, 0x45, 0x2e, 0x4d, 0x2e, 0xb5, 0xcb, 0xd7, 0xcf, 0xc6, 0xe5,
+            ],
+        ),
+    ]);
+    let bytes = wav_bytes_with_list(Spec::pcm16(44_100, 2), Some(&info));
+    let path = write(&dir, "gbk.wav", &bytes);
+
+    let meta = WavReader.read(&path).expect("tags");
+    assert_eq!(meta.title.as_deref(), Some("倒数"));
+    assert_eq!(meta.artist.as_deref(), Some("G.E.M.邓紫棋"));
 }
 
 #[test]

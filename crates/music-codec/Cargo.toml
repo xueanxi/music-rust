@@ -8,6 +8,7 @@ rust-version.workspace = true
 music-core = { workspace = true }
 symphonia = { workspace = true }
 id3 = { workspace = true }
+encoding_rs = { workspace = true }
 
 [dev-dependencies]
 sha2 = { workspace = true }

@@ -27,6 +27,7 @@ tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 unicode-normalization = "0.1"
+encoding_rs = "0.8"
 tempfile = "3"
 proptest = "1"
 sha2 = "0.11"

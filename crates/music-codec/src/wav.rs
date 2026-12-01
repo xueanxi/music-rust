@@ -199,7 +199,10 @@ fn read_exact(file: &mut File, buf: &mut [u8], what: &str) -> Result<(), MetaErr
 }
 
 fn decode_text(raw: &[u8]) -> Option<String> {
-    let text = String::from_utf8_lossy(raw);
+    // `LIST/INFO` values declare no encoding; Chinese files carry GBK there. Decoding as
+    // UTF-8 lossy (the old behaviour) turned every such title into `U+FFFD` and threw the
+    // bytes away, so the shared policy in `text` reads them before anything is lost.
+    let text = crate::text::decode(raw)?;
     let trimmed = text.trim_matches(|c: char| c == '\0' || c.is_whitespace());
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }

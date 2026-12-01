@@ -198,7 +198,7 @@ fn remove_unknown_folder_is_a_noop() {
 }
 
 #[test]
-fn apply_batch_assigns_sequence_and_keeps_the_first_record() {
+fn apply_batch_assigns_sequence_and_refreshes_stored_metadata() {
     let mut library = Library::new();
     let folder = folder_id(r"C:\Music");
     library.add_folder(PathBuf::from(r"C:\Music"));
@@ -245,7 +245,11 @@ fn apply_batch_assigns_sequence_and_keeps_the_first_record() {
         ],
     );
     let a = library.track(&TrackId(r"c:\music\a.mp3".into())).unwrap();
-    assert_eq!(a.title, "First", "first record is preserved");
+    assert_eq!(
+        a.title, "Renamed",
+        "a rescan refreshes the stored text, keeping id and sequence"
+    );
+    assert_eq!(a.added_seq, 0, "the original sequence is preserved");
     assert_eq!(a.problem, None, "rediscovery clears Missing");
     assert_eq!(
         library
@@ -254,6 +258,23 @@ fn apply_batch_assigns_sequence_and_keeps_the_first_record() {
             .problem,
         Some(TrackProblem::DecodeFailed),
         "DecodeFailed is never overwritten by a scan"
+    );
+
+    library.apply_batch(
+        &folder,
+        vec![Track {
+            title: "filename fallback".to_string(),
+            problem: Some(TrackProblem::MetaUnreadable),
+            ..track(r"c:\music\a.mp3", "First")
+        }],
+    );
+    assert_eq!(
+        library
+            .track(&TrackId(r"c:\music\a.mp3".into()))
+            .unwrap()
+            .title,
+        "Renamed",
+        "an unreadable tag must not replace text the file had before"
     );
 }
 

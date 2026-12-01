@@ -119,7 +119,10 @@ impl Library {
     }
 
     /// Merge one scanned batch. A new id gets the next `added_seq`; an existing
-    /// id keeps its first record, except that rediscovery clears `Missing`.
+    /// id keeps its identity and sequence. Fresh metadata replaces the stored
+    /// text so a rescan is also how a tag fix (decoder, edited file) reaches an
+    /// existing library. A batch whose own tags were unreadable never overwrites
+    /// text the file had before.
     pub fn apply_batch(&mut self, folder: &FolderId, tracks: Vec<Track>) {
         let seen = self.seen.entry(folder.clone()).or_default();
         for mut track in tracks {
@@ -127,6 +130,12 @@ impl Library {
             if let Some(existing) = self.tracks.get_mut(&track.id) {
                 if existing.problem == Some(TrackProblem::Missing) {
                     existing.problem = None;
+                }
+                if track.problem.is_none() {
+                    existing.title = track.title;
+                    existing.artist = track.artist;
+                    existing.album = track.album;
+                    existing.duration_ms = track.duration_ms;
                 }
                 continue;
             }
