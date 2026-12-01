@@ -14,7 +14,7 @@
 
 ## 状态（v1 完成，v1.1 增加 WAV/WMA）
 
-T01–T09 全部合并到 `feat/v1`；T10（WAV）、T11（WMA）、T12（定位当前播放）、T13（删除歌曲）为交付后的增量票。完成时的数字：
+T01–T09 全部合并到 `feat/v1`；T10（WAV）、T11（WMA）、T12（定位当前播放）、T13（删除歌曲）、T14（切歌自动跟随）为交付后的增量票。完成时的数字：
 
 - `tools/verify.ps1 -Full` 绿：全局行覆盖率 ≥ 91%，`music-core` 白名单 7 文件 100%
 - `tools/verify.ps1 -E2E` 6/6；窗口全程离屏，`GetForegroundWindow` 不变
@@ -56,6 +56,7 @@ T07 依赖 T02 + T06b；T08 依赖 T03/T04/T05/T06a/T06b/T07；T09 依赖 T08。
 | T11 | WMA 格式：Media Foundation 解码 + ASF 元数据（v1.1） | T09 | music-platform, music-codec, music-app |
 | T12 | 定位当前播放：切队列并滚动到当前行（v1.1） | T07 | music-app |
 | T13 | 删除歌曲：曲库 + 磁盘文件 + 二次确认（v1.1） | T07/T08 | music-core, music-app |
+| T14 | 播放中切歌自动跟随当前行（v1.1） | T12 | music-app |
 
 ## 并行波次
 

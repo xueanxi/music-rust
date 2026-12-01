@@ -104,6 +104,9 @@ pub struct UiState {
     pub last_message: Option<String>,
     /// One-shot request to switch to the queue and reveal the current row.
     pub locate_current: bool,
+    /// One-shot request to scroll the current row into view after the playing
+    /// track changed, without changing the view, the search or the selection.
+    pub follow_current: bool,
 }
 
 impl Default for UiState {
@@ -124,6 +127,7 @@ impl Default for UiState {
             playback: PlaybackState::Idle,
             last_message: None,
             locate_current: false,
+            follow_current: false,
         }
     }
 }
@@ -255,6 +259,9 @@ impl App {
         // table but after `rows` was computed. Consume the request here (next
         // frame) so the table sees queue rows and can scroll in the same pass.
         let reveal_current = std::mem::take(&mut state.locate_current);
+        // Track changes ask for the same one-shot reveal, but without the
+        // locate button's view switch, search reset or selection change.
+        let follow_current = std::mem::take(&mut state.follow_current);
         if reveal_current {
             state.view = ViewKind::Queue;
             state.search.clear();
@@ -263,7 +270,7 @@ impl App {
             state.selected = queue.current_id().cloned();
         }
         let rows = collect_rows(library, queue, state, favorites);
-        let scroll_to = if reveal_current {
+        let scroll_to = if reveal_current || follow_current {
             queue
                 .current_id()
                 .and_then(|id| rows.iter().position(|row| row.id == id))
@@ -527,6 +534,9 @@ impl App {
         for event in events {
             match event {
                 PlaybackEvent::State(playback) => self.state.playback = playback,
+                // A new track started (double-click, next/prev, auto-advance).
+                // Reveal it once; the user can scroll away afterwards.
+                PlaybackEvent::TrackChanged { .. } => self.state.follow_current = true,
                 PlaybackEvent::TrackFailed { id, .. } => {
                     let name = self
                         .backend
