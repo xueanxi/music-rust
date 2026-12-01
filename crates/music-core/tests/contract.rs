@@ -36,6 +36,7 @@ fn sample_track() -> Track {
         artist: "周杰伦".to_string(),
         album: "叶惠美".to_string(),
         duration_ms: Some(269_000),
+        size_bytes: Some(4_218_472),
         problem: None,
         added_seq: 17,
     }
@@ -107,7 +108,7 @@ fn library_json_matches_golden_and_documented_shape() {
         "tracks": [{
             "id": "d:\\music\\a.mp3", "path": "D:\\Music\\a.mp3",
             "title": "晴天", "artist": "周杰伦", "album": "叶惠美",
-            "duration_ms": 269000, "problem": null, "added_seq": 17
+            "duration_ms": 269000, "size_bytes": 4218472, "problem": null, "added_seq": 17
         }],
         "favorites": ["d:\\music\\a.mp3"]
     });
@@ -160,10 +161,13 @@ fn options_are_null_not_missing_fields() {
     let mut track = sample_track();
     track.problem = Some(TrackProblem::DecodeFailed);
     track.duration_ms = None;
+    track.size_bytes = None;
     let value = serde_json::to_value(&track).expect("to value");
     let object = value.as_object().expect("track object");
     assert!(object.contains_key("duration_ms"));
     assert!(object["duration_ms"].is_null());
+    assert!(object.contains_key("size_bytes"));
+    assert!(object["size_bytes"].is_null());
     assert_eq!(object["problem"], json!("decode_failed"));
 
     let mut state = sample_state();

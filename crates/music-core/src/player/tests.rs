@@ -807,6 +807,7 @@ fn register_library_supplies_original_paths() {
             artist: String::new(),
             album: String::new(),
             duration_ms: None,
+            size_bytes: None,
             problem: None,
             added_seq: 0,
         },

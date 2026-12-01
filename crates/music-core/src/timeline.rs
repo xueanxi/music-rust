@@ -63,8 +63,8 @@ pub fn sort_key(text: &str) -> String {
 /// Total order for the song table (decisions.md §4.2).
 ///
 /// Missing rows always come last, empty artist/album values come after
-/// non-empty ones, unknown durations come last, and `TrackId` ascending breaks
-/// every remaining tie. `dir == "desc"` only reverses the primary key.
+/// non-empty ones, unknown durations/sizes come last, and `TrackId` ascending
+/// breaks every remaining tie. `dir == "desc"` only reverses the primary key.
 pub fn compare_tracks(a: &Track, b: &Track, key: &str, dir: &str) -> Ordering {
     let descending = dir.eq_ignore_ascii_case("desc");
     match (is_missing(a), is_missing(b)) {
@@ -76,7 +76,8 @@ pub fn compare_tracks(a: &Track, b: &Track, key: &str, dir: &str) -> Ordering {
 
     let primary = match key {
         "artist" => compare_text(&a.artist, &b.artist, descending),
-        "duration" => compare_duration(a.duration_ms, b.duration_ms, descending),
+        "duration" => compare_optional_u64(a.duration_ms, b.duration_ms, descending),
+        "size" => compare_optional_u64(a.size_bytes, b.size_bytes, descending),
         // Unknown keys fall back to the default column.
         _ => compare_text(&a.title, &b.title, descending),
     };
@@ -103,7 +104,7 @@ fn compare_text(a: &str, b: &str, descending: bool) -> Ordering {
     }
 }
 
-fn compare_duration(a: Option<u64>, b: Option<u64>, descending: bool) -> Ordering {
+fn compare_optional_u64(a: Option<u64>, b: Option<u64>, descending: bool) -> Ordering {
     match (a, b) {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Greater,
@@ -194,6 +195,7 @@ mod tests {
             artist: artist.to_string(),
             album: String::new(),
             duration_ms: duration,
+            size_bytes: None,
             problem: None,
             added_seq: 0,
         }
@@ -441,9 +443,15 @@ mod tests {
     }
 
     #[test]
-    fn compare_tracks_orders_title_artist_and_duration() {
-        let alpha = track("a", "Alpha", "Zed", Some(2_000));
-        let beta = track("b", "beta", "amy", Some(1_000));
+    fn compare_tracks_orders_title_artist_duration_and_size() {
+        let alpha = Track {
+            size_bytes: Some(3_000),
+            ..track("a", "Alpha", "Zed", Some(2_000))
+        };
+        let beta = Track {
+            size_bytes: Some(1_000),
+            ..track("b", "beta", "amy", Some(1_000))
+        };
         let empty_artist = track("c", "Gamma", "", Some(3_000));
         let no_duration = track("d", "Delta", "Bob", None);
 
@@ -506,6 +514,22 @@ mod tests {
             ),
             Ordering::Less
         );
+
+        // File size follows the same "unknown last, descending reverses only
+        // known values" rule as duration.
+        assert_eq!(compare_tracks(&beta, &alpha, "size", "asc"), Ordering::Less);
+        assert_eq!(
+            compare_tracks(&alpha, &beta, "size", "desc"),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_tracks(&no_duration, &alpha, "size", "asc"),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_tracks(&alpha, &no_duration, "size", "desc"),
+            Ordering::Less
+        );
     }
 
     #[test]
@@ -527,6 +551,10 @@ mod tests {
         );
         assert_eq!(
             compare_tracks(&first, &second, "duration", "desc"),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_tracks(&first, &second, "size", "desc"),
             Ordering::Less
         );
         assert_eq!(

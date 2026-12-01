@@ -18,6 +18,7 @@ fn track(id: &str, title: &str) -> Track {
         artist: String::new(),
         album: String::new(),
         duration_ms: None,
+        size_bytes: None,
         problem: None,
         added_seq: 0,
     }
@@ -208,6 +209,7 @@ fn apply_batch_assigns_sequence_and_refreshes_stored_metadata() {
         vec![
             Track {
                 added_seq: 99,
+                size_bytes: Some(1_000),
                 ..track(r"c:\music\a.mp3", "First")
             },
             track(r"c:\music\b.mp3", "B"),
@@ -239,6 +241,7 @@ fn apply_batch_assigns_sequence_and_refreshes_stored_metadata() {
         vec![
             Track {
                 title: "Renamed".to_string(),
+                size_bytes: Some(2_000),
                 ..track(r"c:\music\a.mp3", "First")
             },
             track(r"c:\music\b.mp3", "B"),
@@ -250,6 +253,11 @@ fn apply_batch_assigns_sequence_and_refreshes_stored_metadata() {
         "a rescan refreshes the stored text, keeping id and sequence"
     );
     assert_eq!(a.added_seq, 0, "the original sequence is preserved");
+    assert_eq!(
+        a.size_bytes,
+        Some(2_000),
+        "a rescan refreshes the stored file size"
+    );
     assert_eq!(a.problem, None, "rediscovery clears Missing");
     assert_eq!(
         library
@@ -478,6 +486,7 @@ fn finish_scan_treats_a_track_id_equal_to_the_folder_as_inside() {
             artist: String::new(),
             album: String::new(),
             duration_ms: None,
+            size_bytes: None,
             problem: None,
             added_seq: 0,
         },

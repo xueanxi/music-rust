@@ -21,6 +21,7 @@ fn track(path: &str) -> Track {
         artist: String::new(),
         album: String::new(),
         duration_ms: None,
+        size_bytes: Some(1_000),
         problem: None,
         added_seq: 0,
     }

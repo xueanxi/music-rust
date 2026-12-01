@@ -114,6 +114,10 @@ impl MetadataReader for FakeReader {
             MetaBehavior::Io(kind) => Err(MetaError::Io(std::io::Error::from(kind))),
         }
     }
+
+    fn size(&self, _path: &Path) -> Option<u64> {
+        Some(4_000_000)
+    }
 }
 
 /// Sets the cancel flag while a tag is being read.
@@ -407,6 +411,11 @@ fn tagged_metadata_is_copied_with_millisecond_duration() {
     assert_eq!(track.artist, "周杰伦");
     assert_eq!(track.album, "album");
     assert_eq!(track.duration_ms, Some(1_234));
+    assert_eq!(
+        track.size_bytes,
+        Some(4_000_000),
+        "the reader's file size is copied onto the row"
+    );
     assert_eq!(track.problem, None);
     assert_eq!(track.added_seq, 0);
 }
@@ -498,11 +507,17 @@ fn long_paths_keep_the_original_string_and_a_lowercase_id() {
 
 #[test]
 fn verbatim_prefixes_are_stripped_from_the_persisted_path() {
-    let drive = track_from_meta(Path::new(r"\\?\C:\Music\a.mp3"), TrackMeta::default(), None);
+    let drive = track_from_meta(
+        Path::new(r"\\?\C:\Music\a.mp3"),
+        TrackMeta::default(),
+        None,
+        None,
+    );
     assert_eq!(drive.path, r"C:\Music\a.mp3");
     let unc = track_from_meta(
         Path::new(r"\\?\UNC\server\share\a.mp3"),
         TrackMeta::default(),
+        None,
         None,
     );
     assert_eq!(unc.path, r"\\server\share\a.mp3");

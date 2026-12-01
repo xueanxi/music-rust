@@ -25,6 +25,8 @@ pub struct Row<'a> {
     /// Raw artist; the empty string renders as 「未知艺术家」.
     pub artist: &'a str,
     pub duration_ms: Option<u64>,
+    /// File size in bytes; `None` renders `--`.
+    pub size_bytes: Option<u64>,
     pub missing: bool,
     pub failed: bool,
     pub favorite: bool,
@@ -48,6 +50,17 @@ impl Row<'_> {
             self.duration_ms
                 .map(format_duration)
                 .unwrap_or_else(|| "--:--".to_owned())
+        }
+    }
+
+    /// A missing file has no size; a row whose tag failed still does.
+    pub fn size_text(&self) -> String {
+        if self.missing {
+            "缺失".to_owned()
+        } else {
+            self.size_bytes
+                .map(format_size)
+                .unwrap_or_else(|| "--".to_owned())
         }
     }
 
@@ -107,6 +120,34 @@ impl Empty {
     }
 }
 
+/// Fixed column widths. The compact set keeps the 720-point minimum window
+/// from clipping the duration and trash columns after the size column was
+/// added; the artist column gives up the space first.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Widths {
+    artist: f32,
+    size: f32,
+    title_min: f32,
+}
+
+impl Widths {
+    fn for_available(available: f32) -> Self {
+        if available < 640.0 {
+            Self {
+                artist: 130.0,
+                size: 72.0,
+                title_min: 140.0,
+            }
+        } else {
+            Self {
+                artist: 200.0,
+                size: 76.0,
+                title_min: 200.0,
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut Ui,
@@ -124,6 +165,8 @@ pub fn show(
         return output;
     }
 
+    let widths = Widths::for_available(ui.available_width());
+
     // Exact 40-point pitch: `rows()` adds `item_spacing.y` itself.
     ui.spacing_mut().item_spacing.y = 0.0;
 
@@ -139,8 +182,9 @@ pub fn show(
         .cell_layout(Layout::left_to_right(Align::Center))
         .column(Column::exact(28.0))
         .column(Column::exact(40.0))
-        .column(Column::remainder().at_least(200.0).clip(true))
-        .column(Column::exact(200.0).clip(true))
+        .column(Column::remainder().at_least(widths.title_min).clip(true))
+        .column(Column::exact(widths.artist).clip(true))
+        .column(Column::exact(widths.size))
         .column(Column::exact(64.0))
         .column(Column::exact(32.0));
     if let Some(row) = scroll_to {
@@ -166,6 +210,15 @@ pub fn show(
                 } else if sort_header(ui, "艺术家", SortKey::Artist, sort, dir) {
                     sort_clicked = Some(SortKey::Artist);
                 }
+            });
+            header.col(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if !sortable {
+                        plain_header(ui, "文件大小");
+                    } else if sort_header(ui, "文件大小", SortKey::Size, sort, dir) {
+                        sort_clicked = Some(SortKey::Size);
+                    }
+                });
             });
             header.col(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -237,7 +290,25 @@ pub fn show(
                     );
                 });
 
-                // 4 — duration, right aligned and monospaced.
+                // 4 — file size, right aligned and monospaced.
+                table_row.col(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add(
+                            Label::new(
+                                RichText::new(item.size_text())
+                                    .font(theme::numeric())
+                                    .color(if item.missing {
+                                        theme::TEXT_MISSING
+                                    } else {
+                                        theme::TEXT_WEAK
+                                    }),
+                            )
+                            .selectable(false),
+                        );
+                    });
+                });
+
+                // 5 — duration, right aligned and monospaced.
                 table_row.col(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add(
@@ -255,7 +326,7 @@ pub fn show(
                     });
                 });
 
-                // 5 — delete from disk (confirmed by the dialog).
+                // 6 — delete from disk (confirmed by the dialog).
                 table_row.col(|ui| {
                     if trash(ui, item.title).clicked() {
                         action = Some(TableAction::Delete(index));
@@ -444,6 +515,22 @@ pub fn format_duration(ms: u64) -> String {
     }
 }
 
+/// `4_404_019` -> `4.2 MB`; binary units (1 KB = 1024 B), one decimal above B.
+pub fn format_size(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * KB;
+    const GB: u64 = 1024 * MB;
+    if bytes < KB {
+        format!("{bytes} B")
+    } else if bytes < MB {
+        format!("{:.1} KB", bytes as f64 / KB as f64)
+    } else if bytes < GB {
+        format!("{:.1} MB", bytes as f64 / MB as f64)
+    } else {
+        format!("{:.1} GB", bytes as f64 / GB as f64)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -455,6 +542,7 @@ mod tests {
             title: Box::leak(title.to_owned().into_boxed_str()),
             artist: Box::leak(artist.to_owned().into_boxed_str()),
             duration_ms: ms,
+            size_bytes: Some(4_404_019),
             missing: false,
             failed: false,
             favorite: false,
@@ -468,6 +556,64 @@ mod tests {
         assert_eq!(format_duration(3_599_000), "59:59");
         assert_eq!(format_duration(3_600_000), "1:00:00");
         assert_eq!(format_duration(5_105_000), "1:25:05");
+    }
+
+    #[test]
+    fn sizes_use_binary_units_with_one_decimal() {
+        assert_eq!(format_size(0), "0 B");
+        assert_eq!(format_size(1_023), "1023 B");
+        assert_eq!(format_size(1_024), "1.0 KB");
+        assert_eq!(format_size(20_480), "20.0 KB");
+        assert_eq!(format_size(1_048_576), "1.0 MB");
+        assert_eq!(format_size(4_404_019), "4.2 MB");
+        assert_eq!(format_size(1_073_741_824), "1.0 GB");
+    }
+
+    #[test]
+    fn size_text_handles_missing_unknown_and_failed_rows() {
+        assert_eq!(row("晴天", "周杰伦", Some(269_000)).size_text(), "4.2 MB");
+        let unknown = Row {
+            size_bytes: None,
+            ..row("晴天", "周杰伦", Some(269_000))
+        };
+        assert_eq!(unknown.size_text(), "--");
+        let missing = Row {
+            missing: true,
+            size_bytes: None,
+            ..row("旧梦", "", None)
+        };
+        assert_eq!(missing.size_text(), "缺失");
+        let failed = Row {
+            failed: true,
+            ..row("坏文件", "某人", Some(123_000))
+        };
+        assert_eq!(
+            failed.size_text(),
+            "4.2 MB",
+            "a bad tag leaves the file (and its size) in place"
+        );
+    }
+
+    #[test]
+    fn column_widths_leave_room_for_the_minimum_window() {
+        let compact = Widths::for_available(528.0);
+        let compact_fixed =
+            28.0 + 40.0 + compact.artist + compact.size + 64.0 + 32.0 + compact.title_min;
+        assert!(
+            compact_fixed <= 528.0,
+            "compact columns need {compact_fixed} points but the 720-wide window gives 528"
+        );
+
+        let wide = Widths::for_available(708.0);
+        let wide_fixed = 28.0 + 40.0 + wide.artist + wide.size + 64.0 + 32.0 + wide.title_min;
+        assert!(
+            wide_fixed <= 708.0,
+            "default columns need {wide_fixed} points but the 900-wide window gives 708"
+        );
+        assert!(
+            wide.artist > compact.artist,
+            "artist only shrinks when narrow"
+        );
     }
 
     #[test]

@@ -62,6 +62,10 @@ impl MetadataReader for AudioTags {
             self.id3.read(path)
         }
     }
+
+    fn size(&self, path: &Path) -> Option<u64> {
+        std::fs::metadata(path).ok().map(|metadata| metadata.len())
+    }
 }
 
 /// Reads ID3v2.2/2.3/2.4 tags (UTF-8 and UTF-16 with BOM) through the `id3` crate.
@@ -283,6 +287,19 @@ mod tests {
         let (_dir, path) = write_mp3(&tag);
         let meta = Id3Reader.read(&path).unwrap();
         assert_eq!(meta.artist.as_deref(), Some("甲"));
+    }
+
+    #[test]
+    fn audio_tags_reports_file_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sized.mp3");
+        std::fs::write(&path, [0u8; 1_024]).unwrap();
+        assert_eq!(AudioTags::new().size(&path), Some(1_024));
+        assert_eq!(
+            AudioTags::new().size(&dir.path().join("absent.mp3")),
+            None,
+            "a missing file has no known size"
+        );
     }
 
     #[test]

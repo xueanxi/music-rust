@@ -81,6 +81,7 @@ fn sample_track(name: &str) -> Track {
         artist: "artist".to_string(),
         album: "album".to_string(),
         duration_ms: Some(1_000),
+        size_bytes: None,
         problem: None,
         added_seq: 1,
     }

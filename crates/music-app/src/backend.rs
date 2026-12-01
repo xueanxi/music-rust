@@ -393,6 +393,9 @@ impl LiveBackend {
                     if track.problem == Some(TrackProblem::MetaUnreadable) {
                         track.problem = None;
                     }
+                    // Rewriting a tag can move bytes around, so the size shown
+                    // in the table must come from the file as it is now.
+                    track.size_bytes = std::fs::metadata(&path).ok().map(|metadata| metadata.len());
                 }
                 self.save(SaveRequest::Library);
                 self.message = Some(format!("已保存：{name}"));
@@ -686,6 +689,7 @@ mod tests {
             artist: "测试".to_owned(),
             album: String::new(),
             duration_ms: Some(180_000),
+            size_bytes: None,
             problem: None,
             added_seq: 1,
         }
@@ -855,6 +859,11 @@ mod tests {
         assert_eq!(
             track.problem, None,
             "a fresh, valid tag repairs MetaUnreadable"
+        );
+        assert_eq!(
+            track.size_bytes,
+            std::fs::metadata(&file).ok().map(|metadata| metadata.len()),
+            "a successful tag write refreshes the displayed size"
         );
         assert_eq!(backend.message().as_deref(), Some("已保存：song.mp3"));
 

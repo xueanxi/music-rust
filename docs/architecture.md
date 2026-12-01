@@ -263,6 +263,9 @@ pub trait DirWalker: Send + Sync {
 
 pub trait MetadataReader: Send + Sync {
     fn read(&self, path: &Path) -> Result<TrackMeta, MetaError>;
+    /// 文件字节数，供歌曲列表的“文件大小”列使用；无文件系统视图的
+    /// 测试替身返回 `None`。
+    fn size(&self, path: &Path) -> Option<u64>;
 }
 
 /// 编辑器只允许改这两项；`artist` 为空表示清除艺术家标签。
@@ -362,6 +365,7 @@ pub struct Track {
     pub artist: String,        // 空 → 显示“未知艺术家”
     pub album: String,
     pub duration_ms: Option<u64>,
+    pub size_bytes: Option<u64>, // 扫描时读取；旧 library.json 缺该键为 None
     pub problem: Option<TrackProblem>,
     pub added_seq: u64,        // 入库序号，仅用于“最近添加”与稳定排序
 }
@@ -572,7 +576,7 @@ UI ──SaveRequest──► 持久化线程(防抖, Library/State 两个文件
   "tracks": [{
     "id": "d:\\music\\a.mp3", "path": "D:\\Music\\a.mp3",
     "title": "晴天", "artist": "周杰伦", "album": "叶惠美",
-    "duration_ms": 269000, "problem": null, "added_seq": 17
+    "duration_ms": 269000, "size_bytes": 4218472, "problem": null, "added_seq": 17
   }],
   "favorites": ["d:\\music\\a.mp3"]
 }
@@ -590,6 +594,8 @@ UI ──SaveRequest──► 持久化线程(防抖, Library/State 两个文件
 ```
 
 `history`（P22）最近播放的 `TrackId`，最近在前、去重、最多 200 条；字段带 `#[serde(default)]`，旧文件缺这个键照样能读。加载时与队列同一套 sanitize：不在 `library.json` 里的 id 被丢弃（P20 思路），所以删歌/移除文件夹后不会留下死行。
+
+`size_bytes`（P24）同样带 `#[serde(default)]`：旧 `library.json` 缺这个键时读成 `None`，下一次成功扫描补上；扫描成功后写入真实字节数。
 
 序列化约定：`TrackId`/`FolderId` 用 `#[serde(transparent)]`；`Option` 为 `null` 而非缺字段；`RepeatMode` `#[serde(rename_all = "lowercase")]`；`sort_dir` 为 `"asc"|"desc"`。
 

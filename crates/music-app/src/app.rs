@@ -26,6 +26,7 @@ pub enum SortKey {
     #[default]
     Title,
     Artist,
+    Size,
     Duration,
 }
 
@@ -34,6 +35,7 @@ impl SortKey {
         match self {
             Self::Title => "title",
             Self::Artist => "artist",
+            Self::Size => "size",
             Self::Duration => "duration",
         }
     }
@@ -42,6 +44,7 @@ impl SortKey {
     pub fn parse(text: &str) -> Self {
         match text {
             "artist" => Self::Artist,
+            "size" => Self::Size,
             "duration" => Self::Duration,
             _ => Self::Title,
         }
@@ -709,6 +712,7 @@ fn collect_rows<'a>(
             title: &track.title,
             artist: &track.artist,
             duration_ms: track.duration_ms,
+            size_bytes: track.size_bytes,
             missing: track.problem == Some(TrackProblem::Missing),
             failed: matches!(
                 track.problem,
@@ -1043,6 +1047,7 @@ fn fake_track(index: usize, title: &str, artist: &str, seconds: u64, missing: bo
         artist: artist.to_owned(),
         album: String::new(),
         duration_ms: if missing { None } else { Some(seconds * 1000) },
+        size_bytes: (!missing).then_some(4_194_304 + index as u64 * 262_144),
         problem: missing.then_some(TrackProblem::Missing),
         added_seq: index as u64,
     }
@@ -1093,7 +1098,12 @@ mod tests {
 
     #[test]
     fn sort_keys_round_trip() {
-        for key in [SortKey::Title, SortKey::Artist, SortKey::Duration] {
+        for key in [
+            SortKey::Title,
+            SortKey::Artist,
+            SortKey::Size,
+            SortKey::Duration,
+        ] {
             assert_eq!(SortKey::parse(key.as_str()), key);
         }
         assert_eq!(SortKey::parse("bogus"), SortKey::Title);

@@ -101,6 +101,12 @@ pub trait MetadataReader: Send + Sync {
     fn duration(&self, _path: &Path) -> Option<std::time::Duration> {
         None
     }
+
+    /// Size of the file in bytes, stored on the row for the song table's size
+    /// column. Readers without a filesystem view (test doubles) keep `None`.
+    fn size(&self, _path: &Path) -> Option<u64> {
+        None
+    }
 }
 
 /// Writes edited title/artist back into the original file.

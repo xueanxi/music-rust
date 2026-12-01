@@ -136,6 +136,7 @@ impl Library {
                     existing.artist = track.artist;
                     existing.album = track.album;
                     existing.duration_ms = track.duration_ms;
+                    existing.size_bytes = track.size_bytes;
                 }
                 continue;
             }

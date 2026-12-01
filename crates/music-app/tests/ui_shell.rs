@@ -81,6 +81,14 @@ fn thirteen_rows_render_with_chinese_text() {
         present(&harness, "歌曲列表"),
         "list accessibility name missing"
     );
+    assert!(
+        present(&harness, "文件大小"),
+        "file-size column header missing"
+    );
+    assert!(
+        present(&harness, "4.0 MB"),
+        "first row's file size is not rendered"
+    );
     for (index, (title, artist, seconds)) in [
         ("晴天", "周杰伦", 269u64),
         ("夜空中最亮的星", "逃跑计划", 252),
@@ -451,6 +459,16 @@ fn sort_header_click_flips_sort_key_and_direction() {
     click(&harness, "艺术家 ▲");
     harness.run();
     assert_eq!(harness.state().state().sort_key.as_str(), "artist");
+    assert_eq!(harness.state().state().sort_dir.as_str(), "desc");
+
+    click(&harness, "文件大小");
+    harness.run();
+    assert_eq!(harness.state().state().sort_key.as_str(), "size");
+    assert_eq!(harness.state().state().sort_dir.as_str(), "asc");
+
+    click(&harness, "文件大小 ▲");
+    harness.run();
+    assert_eq!(harness.state().state().sort_key.as_str(), "size");
     assert_eq!(harness.state().state().sort_dir.as_str(), "desc");
 }
 

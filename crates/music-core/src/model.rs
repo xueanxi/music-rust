@@ -38,6 +38,11 @@ pub struct Track {
     pub artist: String,
     pub album: String,
     pub duration_ms: Option<u64>,
+    /// Size of the file on disk, in bytes. `None` for rows loaded from a
+    /// pre-size `library.json` until the next successful scan, or when the
+    /// file could not be stat'ed.
+    #[serde(default)]
+    pub size_bytes: Option<u64>,
     pub problem: Option<TrackProblem>,
     /// Insertion sequence; only used for “recently added” and stable ordering.
     pub added_seq: u64,

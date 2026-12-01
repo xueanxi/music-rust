@@ -223,19 +223,21 @@ fn worker_loop(
 
 /// One library row from one file: metadata failures never drop the row (T11).
 fn read_track(reader: &dyn MetadataReader, path: &Path) -> Option<Track> {
+    let size_bytes = reader.size(path);
     match reader.read(path) {
-        Ok(meta) => Some(track_from_meta(path, meta, None)),
+        Ok(meta) => Some(track_from_meta(path, meta, None, size_bytes)),
         Err(MetaError::NoTag) => {
             let meta = TrackMeta {
                 duration: reader.duration(path),
                 ..TrackMeta::default()
             };
-            Some(track_from_meta(path, meta, None))
+            Some(track_from_meta(path, meta, None, size_bytes))
         }
         Err(MetaError::Corrupt(_)) => Some(track_from_meta(
             path,
             TrackMeta::default(),
             Some(TrackProblem::MetaUnreadable),
+            size_bytes,
         )),
         Err(MetaError::Io(error)) => match error.kind() {
             // The file disappeared between the walk and the tag read; there is
@@ -245,17 +247,24 @@ fn read_track(reader: &dyn MetadataReader, path: &Path) -> Option<Track> {
                 path,
                 TrackMeta::default(),
                 Some(TrackProblem::PermissionDenied),
+                size_bytes,
             )),
             _ => Some(track_from_meta(
                 path,
                 TrackMeta::default(),
                 Some(TrackProblem::MetaUnreadable),
+                size_bytes,
             )),
         },
     }
 }
 
-fn track_from_meta(path: &Path, meta: TrackMeta, problem: Option<TrackProblem>) -> Track {
+fn track_from_meta(
+    path: &Path,
+    meta: TrackMeta,
+    problem: Option<TrackProblem>,
+    size_bytes: Option<u64>,
+) -> Track {
     let stem = path
         .file_stem()
         .and_then(|name| name.to_str())
@@ -273,6 +282,7 @@ fn track_from_meta(path: &Path, meta: TrackMeta, problem: Option<TrackProblem>) 
         duration_ms: meta
             .duration
             .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)),
+        size_bytes,
         problem,
         added_seq: 0,
     }
