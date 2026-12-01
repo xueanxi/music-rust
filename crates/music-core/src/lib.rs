@@ -23,7 +23,9 @@ pub mod test_support;
 pub mod timeline;
 pub mod volume;
 
-pub use error::{AudioError, DecodeError, MetaError, RepoError, ScanError, WalkError};
+pub use error::{
+    AudioError, DecodeError, MetaError, RepoError, ScanError, TagWriteError, WalkError,
+};
 pub use history::{History, HISTORY_CAP};
 pub use library::{AddFolder, Library};
 pub use message::{
@@ -32,13 +34,13 @@ pub use message::{
 };
 pub use model::{
     AudioChunk, AudioEvent, Folder, FolderId, LibraryFile, PlaybackState, PlayerState, RepeatMode,
-    SourceSpec, StateFile, Track, TrackId, TrackMeta, TrackProblem, WindowState,
+    SourceSpec, StateFile, Track, TrackId, TrackMeta, TrackProblem, TrackTags, WindowState,
 };
 pub use null_sink::NullSink;
 pub use player::PlayerCore;
 pub use ports::{
     AtomicWriter, AudioSink, AudioSource, ChunkStatus, Clock, DirWalker, LibraryRepo,
-    MetadataReader, ScanHandle, Scanner, SourceFactory, StateRepo, Transport,
+    MetadataReader, ScanHandle, Scanner, SourceFactory, StateRepo, TagWriter, Transport,
 };
 pub use queue::{EofAction, Queue};
 pub use repo::JsonRepo;

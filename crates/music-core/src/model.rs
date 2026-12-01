@@ -92,6 +92,14 @@ pub struct TrackMeta {
     pub duration: Option<Duration>,
 }
 
+/// Values the tag editor is allowed to change in the original file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrackTags {
+    pub title: String,
+    /// Empty clears the artist tag.
+    pub artist: String,
+}
+
 /// Format of one decoded stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourceSpec {

@@ -17,7 +17,7 @@ use crossbeam_channel::{Receiver, Sender};
 use music_core::{
     AudioEvent, FolderId, History, Library, LibraryFile, PlaybackEvent, PlayerState, Queue,
     RepeatMode, RepoError, SaveRequest, ScanHandle, ScanId, ScanMsg, ScanProgress, Scanner,
-    StateFile, TrackId, TrackProblem, ViewKind, WindowState,
+    StateFile, TagWriter, TrackId, TrackProblem, TrackTags, ViewKind, WindowState,
 };
 use tracing::{debug, warn};
 
@@ -88,6 +88,8 @@ pub struct LiveBackend {
     scan_rx: Receiver<ScanMsg>,
     scan_tx: Sender<ScanMsg>,
     scanner: Arc<dyn Scanner>,
+    /// Writes edited title/artist back into the original file.
+    tag_writer: Arc<dyn TagWriter>,
     active: HashMap<FolderId, ScanHandle>,
     events: Receiver<PlaybackEvent>,
     persist: PersistHandle,
@@ -116,6 +118,7 @@ impl LiveBackend {
         player_state: Arc<RwLock<PlayerState>>,
         position: Arc<AtomicU64>,
         scanner: Arc<dyn Scanner>,
+        tag_writer: Arc<dyn TagWriter>,
         persist: PersistHandle,
         persist_errors: Receiver<RepoError>,
         events: Receiver<PlaybackEvent>,
@@ -139,6 +142,7 @@ impl LiveBackend {
             scan_rx: scan_rx_inner,
             scan_tx,
             scanner,
+            tag_writer,
             active: HashMap::new(),
             events,
             persist,
@@ -314,6 +318,9 @@ impl LiveBackend {
                 self.refresh_player_snapshot();
                 self.delete_track(id);
             }
+            PlaybackEvent::TrackTagsReady { id, title, artist } => {
+                self.write_tags(id, title, artist);
+            }
             PlaybackEvent::TrackFailed { id, problem } => {
                 let name = self
                     .library
@@ -356,6 +363,43 @@ impl LiveBackend {
                 self.player.repeat,
                 self.player.shuffle,
             );
+        }
+    }
+
+    /// The playback thread has closed the decoder; write the new title/artist
+    /// into the file, then update the library row and persist it. A failed
+    /// write leaves the row exactly as it was so the list never claims a value
+    /// the file does not contain.
+    fn write_tags(&mut self, id: &TrackId, title: &str, artist: &str) {
+        let Some(track) = self.library.track(id) else {
+            return;
+        };
+        let path = std::path::PathBuf::from(&track.path);
+        let fallback_name = track.title.clone();
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or(fallback_name);
+        let tags = TrackTags {
+            title: title.to_owned(),
+            artist: artist.to_owned(),
+        };
+        match self.tag_writer.write(&path, &tags) {
+            Ok(()) => {
+                if let Some(track) = self.library.track_mut(id) {
+                    track.title = tags.title;
+                    track.artist = tags.artist;
+                    // A fresh, valid tag repairs an unreadable one.
+                    if track.problem == Some(TrackProblem::MetaUnreadable) {
+                        track.problem = None;
+                    }
+                }
+                self.save(SaveRequest::Library);
+                self.message = Some(format!("已保存：{name}"));
+            }
+            Err(error) => {
+                self.message = Some(format!("保存失败：{name}（{error}）"));
+            }
         }
     }
 
@@ -499,6 +543,30 @@ mod tests {
     use crate::persist_thread::{self, Persisted};
     use music_core::JsonRepo;
 
+    #[derive(Default)]
+    struct FakeTagWriter {
+        calls: std::sync::Mutex<Vec<(std::path::PathBuf, TrackTags)>>,
+        fail: bool,
+    }
+
+    impl TagWriter for FakeTagWriter {
+        fn write(
+            &self,
+            path: &std::path::Path,
+            tags: &TrackTags,
+        ) -> Result<(), music_core::TagWriteError> {
+            self.calls
+                .lock()
+                .expect("writer lock")
+                .push((path.to_path_buf(), tags.clone()));
+            if self.fail {
+                Err(music_core::TagWriteError::Corrupt("测试失败".to_owned()))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
     struct IdleScanner;
 
     impl Scanner for IdleScanner {
@@ -544,6 +612,22 @@ mod tests {
         player: PlayerState,
         dir: &std::path::Path,
     ) -> (LiveBackend, Sender<PlaybackEvent>, Sender<HostRequest>) {
+        backend_with_writer(
+            library,
+            history,
+            player,
+            dir,
+            Arc::new(FakeTagWriter::default()),
+        )
+    }
+
+    fn backend_with_writer(
+        library: Library,
+        history: History,
+        player: PlayerState,
+        dir: &std::path::Path,
+        tag_writer: Arc<dyn TagWriter>,
+    ) -> (LiveBackend, Sender<PlaybackEvent>, Sender<HostRequest>) {
         let (persist, persist_errors) = persist_thread::spawn(
             JsonRepo::new(dir, music_platform::Win32Writer::default()),
             Persisted::new(
@@ -564,6 +648,7 @@ mod tests {
             Arc::new(RwLock::new(player)),
             Arc::new(AtomicU64::new(0)),
             Arc::new(IdleScanner),
+            tag_writer,
             persist,
             persist_errors,
             event_rx,
@@ -716,6 +801,7 @@ mod tests {
             Arc::new(RwLock::new(player)),
             Arc::new(AtomicU64::new(0)),
             Arc::new(IdleScanner),
+            Arc::new(FakeTagWriter::default()),
             persist,
             persist_errors,
             event_rx,
@@ -732,6 +818,146 @@ mod tests {
 
         assert_eq!(backend.player().volume, 84);
         assert!(backend.player().muted);
+        assert!(backend.persist.shutdown(Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn tag_ack_writes_the_file_then_updates_library_and_persists() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("song.mp3");
+        std::fs::write(&file, b"not really audio").expect("fixture");
+        let id = TrackId("song".to_owned());
+        let mut library = Library::new();
+        let mut track = track_at(&id, &file);
+        track.title = "旧标题".to_owned();
+        track.artist = "旧艺术家".to_owned();
+        track.problem = Some(TrackProblem::MetaUnreadable);
+        library.tracks.insert(id.clone(), track);
+
+        let writer = Arc::new(FakeTagWriter::default());
+        let (mut backend, _events, _host) = backend_with_writer(
+            library,
+            History::new(),
+            idle_player(),
+            dir.path(),
+            writer.clone(),
+        );
+
+        backend.sync_player(&PlaybackEvent::TrackTagsReady {
+            id: id.clone(),
+            title: "新标题".to_owned(),
+            artist: "新艺术家".to_owned(),
+        });
+
+        let track = backend.library().track(&id).expect("row");
+        assert_eq!(track.title, "新标题");
+        assert_eq!(track.artist, "新艺术家");
+        assert_eq!(
+            track.problem, None,
+            "a fresh, valid tag repairs MetaUnreadable"
+        );
+        assert_eq!(backend.message().as_deref(), Some("已保存：song.mp3"));
+
+        let calls = writer.calls.lock().expect("writer lock");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, file);
+        assert_eq!(calls[0].1.title, "新标题");
+        assert_eq!(calls[0].1.artist, "新艺术家");
+        drop(calls);
+
+        let data = backend.persist.data().read().expect("persist lock");
+        let saved = data
+            .library
+            .tracks
+            .iter()
+            .find(|track| track.id == id)
+            .expect("persisted row");
+        assert_eq!(saved.title, "新标题");
+        assert_eq!(saved.artist, "新艺术家");
+        drop(data);
+        assert!(backend.persist.shutdown(Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn real_writer_updates_the_mp3_on_disk_and_in_the_library() {
+        use music_core::ports::MetadataReader;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("song.mp3");
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/lib/01-qingtian.mp3");
+        std::fs::copy(fixture, &file).expect("copy fixture");
+        let id = TrackId("song".to_owned());
+        let mut library = Library::new();
+        let mut track = track_at(&id, &file);
+        track.title = "晴天".to_owned();
+        track.artist = "周杰伦".to_owned();
+        library.tracks.insert(id.clone(), track);
+
+        let (mut backend, _events, _host) = backend_with_writer(
+            library,
+            History::new(),
+            idle_player(),
+            dir.path(),
+            Arc::new(music_codec::AudioTagWriter::new()),
+        );
+
+        backend.sync_player(&PlaybackEvent::TrackTagsReady {
+            id: id.clone(),
+            title: "磁盘新标题".to_owned(),
+            artist: "磁盘新艺术家".to_owned(),
+        });
+
+        let meta = music_codec::Id3Reader.read(&file).expect("read back file");
+        assert_eq!(meta.title.as_deref(), Some("磁盘新标题"));
+        assert_eq!(meta.artist.as_deref(), Some("磁盘新艺术家"));
+        let track = backend.library().track(&id).expect("row");
+        assert_eq!(track.title, "磁盘新标题");
+        assert_eq!(track.artist, "磁盘新艺术家");
+        assert!(backend.persist.shutdown(Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn failed_tag_write_keeps_the_row_and_reports_the_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("locked.mp3");
+        std::fs::write(&file, b"not really audio").expect("fixture");
+        let id = TrackId("locked".to_owned());
+        let mut library = Library::new();
+        let mut track = track_at(&id, &file);
+        track.title = "旧标题".to_owned();
+        track.artist = "旧艺术家".to_owned();
+        track.problem = Some(TrackProblem::MetaUnreadable);
+        library.tracks.insert(id.clone(), track);
+
+        let writer = Arc::new(FakeTagWriter {
+            fail: true,
+            ..FakeTagWriter::default()
+        });
+        let (mut backend, _events, _host) = backend_with_writer(
+            library,
+            History::new(),
+            idle_player(),
+            dir.path(),
+            writer.clone(),
+        );
+
+        backend.sync_player(&PlaybackEvent::TrackTagsReady {
+            id: id.clone(),
+            title: "新标题".to_owned(),
+            artist: "新艺术家".to_owned(),
+        });
+
+        let track = backend.library().track(&id).expect("row");
+        assert_eq!(
+            track.title, "旧标题",
+            "a failed write must not move the row"
+        );
+        assert_eq!(track.artist, "旧艺术家");
+        assert_eq!(track.problem, Some(TrackProblem::MetaUnreadable));
+        let message = backend.message().expect("message");
+        assert!(message.starts_with("保存失败：locked.mp3（"), "{message}");
+        assert_eq!(writer.calls.lock().expect("writer lock").len(), 1);
         assert!(backend.persist.shutdown(Duration::from_secs(1)));
     }
 
@@ -768,6 +994,7 @@ mod tests {
             Arc::new(RwLock::new(player)),
             Arc::new(AtomicU64::new(0)),
             Arc::new(IdleScanner),
+            Arc::new(FakeTagWriter::default()),
             persist,
             persist_errors,
             event_rx,

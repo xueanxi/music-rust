@@ -375,6 +375,64 @@ fn delete_track_releases_the_current_decoder_and_removes_only_that_id() {
 }
 
 #[test]
+fn update_tags_closes_the_current_decoder_and_keeps_the_queue() {
+    let mut rig = Rig::new(&["a", "b"]);
+    let id = TrackId("a".into());
+    let tags = ("新标题".to_owned(), "新艺术家".to_owned());
+    let events = rig.apply(Command::UpdateTrackTags {
+        id: id.clone(),
+        title: tags.0.clone(),
+        artist: tags.1.clone(),
+    });
+
+    assert_eq!(
+        rig.transport.closes, 1,
+        "the current file must be closed before its tag is rewritten"
+    );
+    assert!(has_state(&events, PlaybackState::Idle));
+    assert_eq!(rig.player.state(), PlaybackState::Idle);
+    assert_eq!(
+        events,
+        vec![
+            PlaybackEvent::State(PlaybackState::Idle),
+            PlaybackEvent::TrackTagsReady {
+                id: id.clone(),
+                title: tags.0,
+                artist: tags.1,
+            },
+        ]
+    );
+    // Editing is not deleting: the queue and current id must survive so Play
+    // can reopen the same track immediately.
+    assert_eq!(rig.player.queue().len(), 2);
+    assert_eq!(rig.player.current_id(), Some(&id));
+
+    let resumed = rig.apply(Command::Play);
+    assert!(has_state(&resumed, PlaybackState::Playing));
+}
+
+#[test]
+fn update_tags_for_a_non_current_track_does_not_touch_the_decoder() {
+    let mut rig = Rig::new(&["a", "b"]);
+    let events = rig.apply(Command::UpdateTrackTags {
+        id: TrackId("b".into()),
+        title: "新标题".to_owned(),
+        artist: "新艺术家".to_owned(),
+    });
+
+    assert_eq!(rig.transport.closes, 0);
+    assert_eq!(rig.player.state(), PlaybackState::Playing);
+    assert_eq!(
+        events,
+        vec![PlaybackEvent::TrackTagsReady {
+            id: TrackId("b".into()),
+            title: "新标题".to_owned(),
+            artist: "新艺术家".to_owned(),
+        }]
+    );
+}
+
+#[test]
 fn queue_move_and_remove_keep_the_current_item_and_emit_queue_changes() {
     let mut rig = Rig::new(&["a", "b", "c"]);
     let moved = rig.apply(Command::QueueMove { from: 0, to: 2 });

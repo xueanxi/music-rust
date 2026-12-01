@@ -9,7 +9,7 @@
 
 ```
 music-core        纯逻辑，无 OS、无 UI
-music-codec       symphonia 解码（MP3/WAV）+ ASF 元数据（WMA）+ id3 / RIFF INFO 标签
+music-codec       symphonia 解码（MP3/WAV）+ ASF 元数据（WMA）+ id3 / RIFF INFO / ASF 标签读写
 music-platform    WASAPI、Media Foundation（WMA）、Win32 窗口/单实例/字体/文件对话框
 music-app         egui 界面 + 装配 + 线程驱动（bin: music-rust）
 ```
@@ -265,6 +265,18 @@ pub trait MetadataReader: Send + Sync {
     fn read(&self, path: &Path) -> Result<TrackMeta, MetaError>;
 }
 
+/// 编辑器只允许改这两项；`artist` 为空表示清除艺术家标签。
+pub struct TrackTags {
+    pub title: String,
+    pub artist: String,
+}
+
+/// 把编辑后的标题/艺术家写回原文件。实现负责容器细节，失败时必须保持原文件
+/// 字节不变（WAV/WMA 走同目录临时文件 + rename，MP3 由 id3 原地平移）。
+pub trait TagWriter: Send + Sync {
+    fn write(&self, path: &Path, tags: &TrackTags) -> Result<(), TagWriteError>;
+}
+
 pub struct TrackMeta {
     pub title: Option<String>,
     pub artist: Option<String>,
@@ -423,6 +435,7 @@ pub enum Command {
     SetVolume(u8), ToggleMute,
     SetRepeat(RepeatMode), SetShuffle(bool),
     DeleteTrack { id: TrackId },
+    UpdateTrackTags { id: TrackId, title: String, artist: String },
     QueueMove { from: usize, to: usize },
     QueueRemove { index: usize },
     ImportFolders(Vec<PathBuf>),
@@ -441,6 +454,7 @@ pub enum PlaybackEvent {
     TrackFailed { id: TrackId, problem: TrackProblem },
     Audio(AudioEvent),
     TrackDeleted { id: TrackId },
+    TrackTagsReady { id: TrackId, title: String, artist: String },
     QueueChanged { len: usize, current: Option<usize> },
 }
 
@@ -448,6 +462,8 @@ pub enum SaveRequest { Library, State, Both }
 ```
 
 `Position` 不走通道：播放线程写 `Arc<AtomicU64>`，UI 每帧读；其余事件走 `bounded(256)`，`send` 阻塞由 UI 保证每帧排空。
+
+`DeleteTrack` 与 `UpdateTrackTags` 都遵循“先关解码器、再 ack”的握手机制：当前曲目持有文件句柄，而 ID3 标签长度变化会让 `id3` 原地平移音频数据、ASF 重写会替换文件；不先 `Transport::close()` 就写会产生半截文件。`UpdateTrackTags` 不改变队列/当前项，只把状态置回 `Idle`，因此保存后按 `Play` 会重新打开同一首。
 
 ## 6. 播放语义
 
@@ -722,9 +738,13 @@ symphonia 没有解码器，改由 Media Foundation 输出 16-bit PCM，再在 `
    `decode`，ID3 已按 Latin-1 解出的值走 `repair_latin1`），不要自己调
    `from_utf8_lossy`。平台解码器（如 WMA 的 Media Foundation）放在 `music-platform`，
    元数据仍放 `music-codec`，避免扫描线程被 COM 绑架。
-3. `music-app/src/wiring.rs` 的 `factories` 列表注册；`extensions` 自动从各工厂汇总，
+3. 标签写入：在 `music-codec` 实现 `TagWriter`（或给现有容器补分支），
+   `music-app/src/wiring.rs` 把 `Arc<dyn TagWriter>` 注入 `LiveBackend`；WAV/WMA 的
+   重写必须写同目录临时文件再 `rename`，失败时删除临时文件。
+4. `music-app/src/wiring.rs` 的 `factories` 列表注册；`extensions` 自动从各工厂汇总，
    同时下发给 `FsWalker` 与 `ThreadedScanner`，所以扫描不必再改。
-4. 测试：容器解析/时长/seek/截断 + 扫描注册 + 一条进程级 E2E（扫描→播放→时长落盘）。
+5. 测试：容器解析/时长/seek/截断 + 标签往返（含保留其他字段、坏文件不落盘）+
+   扫描注册 + 一条进程级 E2E（扫描→播放→时长落盘）。
 
 `music-core`、`ui/`、队列、收藏、持久化零改动。集成测试用 `FakeSource`（正弦波）证明：
 未注册扩展名 → `UnsupportedFormat`；注册后 → 可播放、可 seek。

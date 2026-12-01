@@ -75,6 +75,8 @@ pub enum TableAction {
     Activate(usize),
     ToggleFavorite(usize),
     Delete(usize),
+    /// Right-click: open the title/artist editor for this row.
+    Edit(usize),
 }
 
 #[derive(Default)]
@@ -264,7 +266,10 @@ pub fn show(
                 if response.has_focus() {
                     focused_row = Some(index);
                 }
-                if action.is_none() && response.double_clicked() {
+                if action.is_none() && response.secondary_clicked() {
+                    action = Some(TableAction::Edit(index));
+                    response.request_focus();
+                } else if action.is_none() && response.double_clicked() {
                     action = Some(TableAction::Activate(index));
                 } else if action.is_none() && response.clicked() {
                     action = Some(TableAction::Select(index));

@@ -208,6 +208,21 @@ impl PlayerCore {
                 }
                 events.push(PlaybackEvent::TrackDeleted { id });
             }
+            Command::UpdateTrackTags { id, title, artist } => {
+                // Rewriting a tag moves the audio bytes, so the decoder must
+                // not keep reading the file. Only the current track has an open
+                // handle; other rows are safe to rewrite in place.
+                if self.current.as_ref() == Some(&id) {
+                    transport.flush().ok();
+                    transport.close();
+                    self.pending = None;
+                    self.position = Duration::ZERO;
+                    self.last_position_at = None;
+                    self.duration = None;
+                    self.enter_idle(&mut events);
+                }
+                events.push(PlaybackEvent::TrackTagsReady { id, title, artist });
+            }
             Command::QueueRemove { index } => {
                 let before = self.queue.current_id().cloned();
                 if self.queue.remove(index).is_some() {

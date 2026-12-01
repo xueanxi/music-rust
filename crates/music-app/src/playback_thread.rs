@@ -260,6 +260,7 @@ fn is_critical(event: &PlaybackEvent) -> bool {
         event,
         PlaybackEvent::TrackFailed { .. }
             | PlaybackEvent::TrackDeleted { .. }
+            | PlaybackEvent::TrackTagsReady { .. }
             | PlaybackEvent::State(PlaybackState::Error)
             | PlaybackEvent::Audio(AudioEvent::DeviceInvalidated)
             | PlaybackEvent::Audio(AudioEvent::Closed)

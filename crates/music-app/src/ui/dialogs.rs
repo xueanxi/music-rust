@@ -5,7 +5,7 @@
 //! right-aligned; the primary action is accent-coloured, except deletion,
 //! which uses the danger red.
 
-use egui::{Align, Button, Context, Id, Key, Layout, Modal, RichText, Ui};
+use egui::{Align, Button, Context, Id, Key, Label, Layout, Modal, RichText, TextEdit, Ui};
 use music_core::{FolderId, TrackId};
 
 use super::theme;
@@ -146,6 +146,171 @@ fn body(ui: &mut Ui, dialog: &Dialog) {
         )
         .wrap(),
     );
+}
+
+/// Values the right-click editor owns while its modal is open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrackEdit {
+    pub id: TrackId,
+    pub file_name: String,
+    pub title: String,
+    pub artist: String,
+    /// One-shot request to put the caret in the title field.
+    pub focus_title: bool,
+    /// Set when a save was attempted with an empty title.
+    pub error: bool,
+}
+
+impl TrackEdit {
+    pub fn new(id: TrackId, file_name: String, title: String, artist: String) -> Self {
+        Self {
+            id,
+            file_name,
+            title,
+            artist,
+            focus_title: true,
+            error: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EditorAction {
+    Save {
+        id: TrackId,
+        title: String,
+        artist: String,
+    },
+    Cancel,
+}
+
+/// The right-click tag editor. `Esc` discards and `Enter` saves; both buttons
+/// stay inside the modal. The caller pushes `UpdateTrackTags` on `Save`.
+pub fn show_editor(ctx: &Context, editor: &mut Option<TrackEdit>) -> Option<EditorAction> {
+    let escape = ctx.input(|input| input.key_pressed(Key::Escape));
+    let enter = ctx.input(|input| input.key_pressed(Key::Enter));
+    let mut clicked: Option<bool> = None; // true = save, false = discard
+    {
+        let edit = editor.as_mut()?;
+        Modal::new(Id::unique("track-editor"))
+            .frame(theme::popover_frame())
+            .show(ctx, |ui| {
+                ui.set_width(theme::DIALOG_W);
+                ui.vertical(|ui| {
+                    ui.add(
+                        Label::new(
+                            RichText::new("编辑歌曲信息")
+                                .size(15.0)
+                                .strong()
+                                .color(theme::TEXT_PRIMARY),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(theme::GAP_XS);
+                    ui.add(
+                        Label::new(
+                            RichText::new(&edit.file_name)
+                                .size(theme::FONT_DETAIL)
+                                .color(theme::TEXT_WEAK),
+                        )
+                        .truncate(),
+                    );
+                    ui.add_space(theme::GAP_M);
+
+                    field_label(ui, "标题");
+                    let title = ui.add(
+                        TextEdit::singleline(&mut edit.title)
+                            .desired_width(f32::INFINITY)
+                            .char_limit(512),
+                    );
+                    name_text_edit(&title, "标题");
+                    if edit.focus_title {
+                        title.request_focus();
+                        edit.focus_title = false;
+                    }
+                    if title.changed() {
+                        edit.error = false;
+                    }
+
+                    ui.add_space(theme::GAP_M);
+                    field_label(ui, "艺术家");
+                    let artist = ui.add(
+                        TextEdit::singleline(&mut edit.artist)
+                            .desired_width(f32::INFINITY)
+                            .char_limit(512),
+                    );
+                    name_text_edit(&artist, "艺术家");
+
+                    if edit.error {
+                        ui.add_space(theme::GAP_S);
+                        ui.add(
+                            Label::new(
+                                RichText::new("标题不能为空")
+                                    .size(theme::FONT_DETAIL)
+                                    .color(theme::DANGER),
+                            )
+                            .wrap(),
+                        );
+                    }
+
+                    ui.add_space(theme::GAP_L);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if primary_button(ui, "保存", theme::ACCENT).clicked() {
+                            clicked = Some(true);
+                        }
+                        if ui
+                            .add(Button::new(
+                                RichText::new("放弃").color(theme::TEXT_SECONDARY),
+                            ))
+                            .clicked()
+                        {
+                            clicked = Some(false);
+                        }
+                    });
+                });
+            });
+    }
+
+    if clicked == Some(false) || (clicked.is_none() && escape) {
+        *editor = None;
+        return Some(EditorAction::Cancel);
+    }
+    let save = clicked == Some(true) || (clicked.is_none() && enter);
+    if !save {
+        return None;
+    }
+    let edit = editor.as_ref()?;
+    let title = edit.title.trim().to_owned();
+    let artist = edit.artist.trim().to_owned();
+    if title.is_empty() {
+        if let Some(edit) = editor.as_mut() {
+            edit.error = true;
+        }
+        return None;
+    }
+    let id = edit.id.clone();
+    *editor = None;
+    Some(EditorAction::Save { id, title, artist })
+}
+
+fn field_label(ui: &mut Ui, text: &str) {
+    ui.add(
+        Label::new(
+            RichText::new(text)
+                .size(theme::FONT_DETAIL)
+                .color(theme::TEXT_SECONDARY),
+        )
+        .selectable(false),
+    );
+}
+
+/// `TextEdit` has no label parameter, so name it directly in the accessibility
+/// tree. Setting only the label leaves the widget's own text-value metadata
+/// (and change notifications) intact.
+fn name_text_edit(response: &egui::Response, label: &str) {
+    response
+        .ctx
+        .accesskit_node_builder(response.id, |builder| builder.set_label(label));
 }
 
 fn primary_button(ui: &mut Ui, label: &str, color: egui::Color32) -> egui::Response {

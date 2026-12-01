@@ -58,6 +58,7 @@ T07 依赖 T02 + T06b；T08 依赖 T03/T04/T05/T06a/T06b/T07；T09 依赖 T08。
 | T13 | 删除歌曲：曲库 + 磁盘文件 + 二次确认（v1.1） | T07/T08 | music-core, music-app |
 | T14 | 播放中切歌自动跟随并高亮当前行（v1.1） | T12 | music-app |
 | T15 | 最近播放：历史播放列表，最多 200 首（v1.1） | T07/T08 | music-core, music-app |
+| T16 | 右键编辑标题/艺术家并写回原文件（v1.1） | T13 | music-core, music-codec, music-app |
 
 ## 并行波次
 

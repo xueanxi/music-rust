@@ -11,9 +11,11 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
 
-use crate::error::{AudioError, DecodeError, MetaError, RepoError, WalkError};
+use crate::error::{AudioError, DecodeError, MetaError, RepoError, TagWriteError, WalkError};
 use crate::message::{ScanId, ScanMsg};
-use crate::model::{AudioChunk, AudioEvent, Folder, LibraryFile, SourceSpec, StateFile, TrackMeta};
+use crate::model::{
+    AudioChunk, AudioEvent, Folder, LibraryFile, SourceSpec, StateFile, TrackMeta, TrackTags,
+};
 
 /// One opened audio stream. The format is irrelevant to the player.
 pub trait AudioSource: Send {
@@ -99,6 +101,16 @@ pub trait MetadataReader: Send + Sync {
     fn duration(&self, _path: &Path) -> Option<std::time::Duration> {
         None
     }
+}
+
+/// Writes edited title/artist back into the original file.
+///
+/// The implementation owns the per-format container details (ID3, RIFF INFO,
+/// ASF); the backend only supplies the path and the two values. It must leave
+/// the file untouched when it returns an error so the library row and the file
+/// never disagree.
+pub trait TagWriter: Send + Sync {
+    fn write(&self, path: &Path, tags: &TrackTags) -> Result<(), TagWriteError>;
 }
 
 pub trait Clock: Send + Sync {

@@ -623,6 +623,16 @@ mod tests {
             [Routed::Library(HostRequest::CleanMissing)]
         ));
 
+        let update = Command::UpdateTrackTags {
+            id: music_core::TrackId("song".to_owned()),
+            title: "新标题".to_owned(),
+            artist: "新艺术家".to_owned(),
+        };
+        assert!(matches!(
+            route(update).as_slice(),
+            [Routed::Playback(Command::UpdateTrackTags { .. })]
+        ));
+
         let folder = music_core::FolderId(r"c:\music".to_owned());
         match route(Command::RemoveFolder(folder.clone())).as_slice() {
             [Routed::Library(HostRequest::RemoveFolder(got))] => assert_eq!(got, &folder),

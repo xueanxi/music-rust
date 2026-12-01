@@ -33,6 +33,14 @@ pub enum Command {
     DeleteTrack {
         id: TrackId,
     },
+    /// Rewrite title/artist in the original file. The playback thread closes
+    /// the decoder first when `id` is the current track, then acknowledges with
+    /// [`PlaybackEvent::TrackTagsReady`] so the backend can write safely.
+    UpdateTrackTags {
+        id: TrackId,
+        title: String,
+        artist: String,
+    },
     QueueMove {
         from: usize,
         to: usize,
@@ -80,6 +88,13 @@ pub enum PlaybackEvent {
     /// the decoder, so the file is no longer locked.
     TrackDeleted {
         id: TrackId,
+    },
+    /// Acknowledgement that `UpdateTrackTags` closed the decoder (when the
+    /// track was current), so the backend may rewrite the file's tags.
+    TrackTagsReady {
+        id: TrackId,
+        title: String,
+        artist: String,
     },
     QueueChanged {
         len: usize,

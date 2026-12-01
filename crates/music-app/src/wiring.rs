@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crossbeam_channel::Sender;
-use music_codec::{AudioTags, Mp3Factory, WavFactory};
+use music_codec::{AudioTagWriter, AudioTags, Mp3Factory, WavFactory};
 use music_core::{
     History, Library, LibraryRepo, PlayerCore, PlayerState, SourceFactory, StateFile, StateRepo,
     ThreadedScanner, ViewKind, WindowState,
@@ -139,6 +139,7 @@ pub fn build(config: &AppConfig) -> Built {
         playback.state.clone(),
         playback.position.clone(),
         scanner,
+        Arc::new(AudioTagWriter::new()),
         persist,
         persist_errors,
         playback.events.clone(),

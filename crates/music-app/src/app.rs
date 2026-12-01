@@ -15,7 +15,7 @@ use music_core::{
 #[cfg(any(test, feature = "test-support"))]
 use music_core::{Folder, FolderId};
 
-use crate::ui::dialogs::Dialog;
+use crate::ui::dialogs::{Dialog, TrackEdit};
 use crate::ui::table::{self, Empty, Row, TableAction, TableOutput};
 use crate::ui::toast::Toast;
 use crate::ui::{dialogs, sidebar, theme, toast, topbar, transport};
@@ -95,6 +95,8 @@ pub struct UiState {
     pub editing_search: bool,
     pub folders_open: bool,
     pub dialog: Option<Dialog>,
+    /// Open right-click tag editor, if any.
+    pub editor: Option<TrackEdit>,
     pub toast: Option<Toast>,
     /// Drag preview for the progress bar; `None` when not dragging.
     pub seek_preview_ms: Option<u64>,
@@ -122,6 +124,7 @@ impl Default for UiState {
             editing_search: false,
             folders_open: false,
             dialog: None,
+            editor: None,
             toast: None,
             seek_preview_ms: None,
             playback: PlaybackState::Idle,
@@ -459,6 +462,11 @@ impl App {
                 }
             }
         }
+        if let Some(dialogs::EditorAction::Save { id, title, artist }) =
+            dialogs::show_editor(&ctx, &mut state.editor)
+        {
+            commands.push(Command::UpdateTrackTags { id, title, artist });
+        }
     }
 
     /// Playback state last reported by the backend.
@@ -591,7 +599,7 @@ impl App {
     }
 
     fn handle_global_keys(&mut self, ctx: &egui::Context, ui: &egui::Ui) {
-        if self.state.dialog.is_some() {
+        if self.state.dialog.is_some() || self.state.editor.is_some() {
             return;
         }
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
@@ -725,7 +733,8 @@ fn apply_table_action(
         TableAction::Select(index)
         | TableAction::Activate(index)
         | TableAction::ToggleFavorite(index)
-        | TableAction::Delete(index) => index,
+        | TableAction::Delete(index)
+        | TableAction::Edit(index) => index,
     }) else {
         return;
     };
@@ -743,6 +752,19 @@ fn apply_table_action(
                 id: row.id.clone(),
                 title: row.title.to_owned(),
             });
+        }
+        TableAction::Edit(_) => {
+            state.selected = Some(row.id.clone());
+            if row.missing {
+                state.toast = Some(Toast::new(format!("该文件已缺失：{}", file_name(row)), now));
+                return;
+            }
+            state.editor = Some(TrackEdit::new(
+                row.id.clone(),
+                file_name(row),
+                row.title.to_owned(),
+                row.artist.to_owned(),
+            ));
         }
         TableAction::Activate(index) => {
             if row.missing {

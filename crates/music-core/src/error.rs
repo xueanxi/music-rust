@@ -41,6 +41,20 @@ pub enum MetaError {
     Io(#[from] std::io::Error),
 }
 
+/// Failure while writing edited title/artist back into the original file.
+#[derive(Debug, Error)]
+pub enum TagWriteError {
+    #[error("该格式不支持修改标签（{0}）")]
+    Unsupported(String),
+    #[error("标签信息已损坏：{0}")]
+    Corrupt(String),
+    /// The container's length field cannot represent this text.
+    #[error("标签文本过长")]
+    TextTooLong,
+    #[error("无法写入标签：{0}")]
+    Io(#[from] std::io::Error),
+}
+
 #[derive(Debug, Error)]
 pub enum WalkError {
     #[error("无法访问文件夹：{}", .0.display())]
@@ -116,6 +130,21 @@ mod tests {
         assert!(MetaError::Io(std::io::Error::other("x"))
             .to_string()
             .starts_with("无法读取标签"));
+    }
+
+    #[test]
+    fn tag_write_errors_use_user_facing_wording() {
+        assert_eq!(
+            TagWriteError::Unsupported("ogg".into()).to_string(),
+            "该格式不支持修改标签（ogg）"
+        );
+        assert!(TagWriteError::Corrupt("id3".into())
+            .to_string()
+            .starts_with("标签信息已损坏"));
+        assert_eq!(TagWriteError::TextTooLong.to_string(), "标签文本过长");
+        assert!(TagWriteError::Io(std::io::Error::other("denied"))
+            .to_string()
+            .starts_with("无法写入标签"));
     }
 
     #[test]

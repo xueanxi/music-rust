@@ -85,6 +85,9 @@ E1 断言 `row_count == 13`，逐行比对 title/artist/problem；时长由 code
 - 设备丢失：`device_invalidated_pauses_and_keeps_position`。
 - 差集：`scan_failure_does_not_mark_missing`、`removed_folder_messages_are_dropped`。
 - 只读：`remove_folder_leaves_disk_untouched`（sha256 清单前后比对）。
+- 标签写入（`music-codec/tests/tag_write.rs`）：MP3 往返保留专辑且音频仍可解码、无标签文件新建标签、空艺术家移除帧；WAV 往返保留 `IPRD` 与 `data` 块、无标签文件新建 `LIST/INFO`；WMA 往返新增/替换 Content Description、保留版权等字段，且包头之后的数据逐字节一致；超长标题（超过 ASF `u16` 长度上限）返回 `TextTooLong` 且文件字节不变。坏 ID3（长度覆盖整文件）、坏 WAV、坏 WMA 一律 `Corrupt`，并用字节比对断言原文件未被修改。
+- 写入后仍可播放：`music-app/tests/tag_write_media.rs` 用 Media Foundation 打开重写后的 WMA，断言采样率与首块音频。
+- 播放握手：`update_tags_closes_the_current_decoder_and_keeps_the_queue`、`update_tags_for_a_non_current_track_does_not_touch_the_decoder`；后端 `tag_ack_writes_the_file_then_updates_library_and_persists`、`failed_tag_write_keeps_the_row_and_reports_the_error`。
 
 ## 5. UI 测试（egui_kittest）
 
@@ -92,6 +95,7 @@ E1 断言 `row_count == 13`，逐行比对 title/artist/problem；时长由 code
 - **`egui` 依赖必须显式开 `default_fonts`**：`egui_kittest` 会把 egui 以 `default-features = false` 拉进来，缺这个 feature 时所有测试 panic “No glyph for 'p' … Installed fonts: []”。
 - 用 `Harness::new_ui_state(|ui, app: &mut App| app.ui(ui), App::new())` 才能拿到 `harness.state()`；`Harness::new_ui` 返回 `Harness<()>`，断不到状态。
 - 覆盖：四视图空态、13 行列表、搜索过滤/无结果、排序切换、选中/双击播放、收藏、文件夹 popover、两个确认对话框、缺失行、文本框中按空格不切歌、↑/↓ 调音量与 ←/→ 切歌（列表焦点下仍调音量、焦点在音量滑块时不重复步进、文本框内不抢键）、行高与列宽（读节点矩形）、音量拖动、定位当前歌曲（切队列并滚动到当前行）、切歌自动跟随并高亮当前行（不切视图/不改搜索，过滤掉时不改选中）、删除确认与四视图垃圾桶、最近播放（最近在前、列头不可点、双击成队列）。
+- 右键编辑（`ui_editor.rs`）：右键打开且标题/艺术家/文件名预填、`放弃` 与 `Esc` 不产生命令、`保存` 只发一条 trim 后的 `UpdateTrackTags`、空艺术家允许、空标题保持弹窗并显示“标题不能为空”、缺失行只提示不打开。文本字段用 `accesskit_node_builder().set_label(...)` 命名（保留 `TextEdit` 自己的值元数据），kittest 以 `TextInput` + `标题`/`艺术家` 定位。
 - **不做图像快照**：egui 0.37 的 `kittest` 快照渲染器需要 `wgpu` feature（实测缺它会 panic "No default renderer available"），而 wgpu 会引入 260 MB 级内存与大量编译时间；跨机器字体版本差异也让像素基线不可靠。
 - 视觉检查用真实进程的离屏 `PrintWindow` 截图（glow 后端实测可截、非黑屏），产物落 `target/screenshots/`，只作人工审阅，不进 CI 门禁。
 - kittest 注意：只有可见行在树里；相同文案可能出现两次（sizing pass），点击用 `get_all_by_label().next()`，只判断存在性用 `query_all_by_label`（`get_all` 在零匹配时会 panic）；`Harness::run()` 在应用无条件 `request_repaint()` 时会 `ExceededMaxSteps`，测试构建需关闭该行为。
