@@ -6,8 +6,8 @@
 use egui::{Event, Modifiers, PointerButton};
 use egui_kittest::{kittest::Queryable, Harness};
 use music_app::ui::theme;
-use music_app::{App, FakeBackend, UiState};
-use music_core::{Command, TrackId, ViewKind};
+use music_app::{App, AppBackend, FakeBackend, UiState};
+use music_core::{Command, PlaybackEvent, TrackId, ViewKind};
 
 const ROW_CLEAR: &str = "晴天 - 周杰伦 - 4:29";
 const ROW_MISSING: &str = "旧梦 - 未知艺术家 - 缺失，缺失";
@@ -574,6 +574,116 @@ fn locate_without_a_current_track_keeps_the_view_and_toasts() {
 
     assert_eq!(harness.state().state().view, ViewKind::All);
     assert!(present(&harness, "当前没有正在播放的歌曲"));
+}
+
+/// A backend that has just switched to `current`, as the playback thread
+/// reports it through `TrackChanged`.
+fn backend_after_track_change(count: usize, current: usize) -> FakeBackend {
+    let mut backend = FakeBackend::with_unique_queue(count, current);
+    let id = backend
+        .queue()
+        .current_id()
+        .cloned()
+        .expect("a current track");
+    backend.push_event(PlaybackEvent::TrackChanged { id, index: current });
+    backend
+}
+
+#[test]
+fn track_change_scrolls_the_current_row_into_view() {
+    let size = egui::vec2(900.0, 600.0);
+    let queue_state = || UiState {
+        view: ViewKind::Queue,
+        ..UiState::default()
+    };
+
+    // Control: without a track change row 47 stays below the viewport.
+    let mut control = harness_with(
+        App::new(
+            Box::new(FakeBackend::with_unique_queue(100, 47)),
+            queue_state(),
+        ),
+        size,
+    );
+    control.run();
+    assert!(
+        !present(&control, "曲目047 - 测试 - 3:00"),
+        "row 47 must start outside the virtualized viewport"
+    );
+
+    let mut harness = harness_with(
+        App::new(Box::new(backend_after_track_change(100, 47)), queue_state()),
+        size,
+    );
+    harness.run();
+    harness.run();
+
+    assert!(
+        present(&harness, "曲目047 - 测试 - 3:00"),
+        "the playing row must be scrolled into view"
+    );
+    assert_eq!(
+        harness.state().state().view,
+        ViewKind::Queue,
+        "following the current track must not switch the view"
+    );
+}
+
+#[test]
+fn track_change_follows_in_the_all_songs_view() {
+    let mut harness = harness_with(
+        App::new(
+            Box::new(backend_after_track_change(100, 47)),
+            UiState::default(),
+        ),
+        egui::vec2(900.0, 600.0),
+    );
+    harness.run();
+    harness.run();
+
+    assert_eq!(harness.state().state().view, ViewKind::All);
+    assert!(present(&harness, "曲目047 - 测试 - 3:00"));
+}
+
+#[test]
+fn track_change_keeps_the_view_search_and_selection() {
+    let backend = backend_after_track_change(100, 47);
+    let selected = backend
+        .library()
+        .tracks
+        .keys()
+        .next()
+        .cloned()
+        .expect("a track to select");
+    let mut harness = harness_with(
+        App::new(
+            Box::new(backend),
+            UiState {
+                view: ViewKind::Queue,
+                search: "曲目000".to_owned(),
+                search_applied: "曲目000".to_owned(),
+                selected: Some(selected.clone()),
+                ..UiState::default()
+            },
+        ),
+        egui::vec2(900.0, 600.0),
+    );
+    harness.run();
+    harness.run();
+
+    let state = harness.state().state();
+    assert_eq!(state.view, ViewKind::Queue);
+    assert_eq!(state.search, "曲目000");
+    assert_eq!(state.search_applied, "曲目000");
+    assert_eq!(state.selected.as_ref(), Some(&selected));
+    assert!(
+        !present(&harness, "曲目047 - 测试 - 3:00"),
+        "the search filter still hides the current row"
+    );
+    assert!(
+        state.toast.is_none(),
+        "following the current track must be silent"
+    );
 }
 
 #[test]
