@@ -125,7 +125,7 @@ fn body(ui: &mut Ui, dialog: &Dialog) {
             "磁盘文件不会被删除。",
         ),
         Dialog::DeleteTrack { title, .. } => (
-            format!("将从磁盘删除《{title}》，并从曲库、收藏和播放队列中移除。"),
+            format!("将从磁盘删除《{title}》，并从曲库、收藏、最近播放和播放队列中移除。"),
             "文件会被永久删除，无法恢复。",
         ),
     };

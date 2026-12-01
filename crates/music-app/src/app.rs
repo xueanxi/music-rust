@@ -171,6 +171,8 @@ pub enum UiRequest {
 pub trait AppBackend: Send {
     fn library(&self) -> &Library;
     fn queue(&self) -> &Queue;
+    /// Recently played ids, newest first (decisions.md P22).
+    fn history(&self) -> &[TrackId];
     fn player(&self) -> &PlayerState;
     fn position(&self) -> Duration;
     fn scan_progress(&self) -> ScanProgress;
@@ -251,6 +253,7 @@ impl App {
         } = self;
         let library = backend.library();
         let queue = backend.queue();
+        let history = backend.history();
         let player = backend.player();
         let scan = backend.scan_progress();
         let position = backend.position();
@@ -270,7 +273,7 @@ impl App {
             state.search_changed_at = None;
             state.selected = queue.current_id().cloned();
         }
-        let rows = collect_rows(library, queue, state, favorites);
+        let rows = collect_rows(library, history, queue, state, favorites);
         let scroll_to = if reveal_current || follow_current {
             queue
                 .current_id()
@@ -415,6 +418,7 @@ impl App {
                             state.selected.as_ref(),
                             state.sort_key,
                             state.sort_dir,
+                            sorts_columns(state.view),
                             empty,
                             scroll_to,
                         );
@@ -477,6 +481,7 @@ impl App {
     pub fn visible_ids(&self) -> Vec<music_core::TrackId> {
         collect_rows(
             self.backend.library(),
+            self.backend.history(),
             self.backend.queue(),
             &self.state,
             &self.favorites,
@@ -495,7 +500,13 @@ impl App {
         data_dir: String,
     ) -> music_core::E2eSnapshot {
         let library = self.backend.library();
-        let rows = collect_rows(library, self.backend.queue(), &self.state, &self.favorites);
+        let rows = collect_rows(
+            library,
+            self.backend.history(),
+            self.backend.queue(),
+            &self.state,
+            &self.favorites,
+        );
         let views = rows
             .iter()
             .take(200)
@@ -630,12 +641,20 @@ fn empty_state(state: &UiState, rows: &[Row<'_>]) -> Empty {
     match state.view {
         ViewKind::All => Empty::All,
         ViewKind::Favorites => Empty::Favorites,
+        ViewKind::History => Empty::History,
         ViewKind::Queue => Empty::Queue,
     }
 }
 
+/// Column sorting only makes sense for the library views: the queue and the
+/// recency list have an order of their own (`docs/ui.md` §5.2, P22).
+fn sorts_columns(view: ViewKind) -> bool {
+    matches!(view, ViewKind::All | ViewKind::Favorites)
+}
+
 fn collect_rows<'a>(
     library: &'a Library,
+    history: &[TrackId],
     queue: &Queue,
     state: &UiState,
     favorites: &BTreeMap<TrackId, bool>,
@@ -653,6 +672,7 @@ fn collect_rows<'a>(
             .values()
             .filter(|track| is_favorite(&track.id))
             .collect(),
+        ViewKind::History => history.iter().filter_map(|id| library.track(id)).collect(),
         ViewKind::Queue => queue
             .items()
             .iter()
@@ -668,7 +688,7 @@ fn collect_rows<'a>(
                 || sort_key(&track.album).contains(&needle)
         });
     }
-    if state.view != ViewKind::Queue {
+    if sorts_columns(state.view) {
         tracks
             .sort_by(|a, b| compare_tracks(a, b, state.sort_key.as_str(), state.sort_dir.as_str()));
     }
@@ -809,6 +829,7 @@ impl eframe::App for EframeApp {
 #[cfg(any(test, feature = "test-support"))]
 pub struct FakeBackend {
     library: Library,
+    history: Vec<TrackId>,
     queue: Queue,
     player: PlayerState,
     position: Duration,
@@ -840,6 +861,7 @@ impl FakeBackend {
     pub fn empty() -> Self {
         Self {
             library: Library::new(),
+            history: Vec::new(),
             queue: Queue::new(),
             player: PlayerState {
                 queue: Vec::new(),
@@ -880,9 +902,10 @@ impl FakeBackend {
             .map(|track| track.id.clone())
             .collect();
         backend.queue = Queue::from_state(ids.clone(), Some(0), RepeatMode::Off, false);
-        backend.player.queue = ids;
+        backend.player.queue = ids.clone();
         backend.player.current = Some(0);
         backend.player.position_ms = 83_000;
+        backend.history = ids;
         backend.position = Duration::from_millis(83_000);
         backend
     }
@@ -947,6 +970,12 @@ impl FakeBackend {
         self
     }
 
+    /// Replace the recency list, newest first (P22).
+    pub fn with_history(mut self, ids: Vec<TrackId>) -> Self {
+        self.history = ids;
+        self
+    }
+
     pub fn with_message(mut self, message: impl Into<String>) -> Self {
         self.message = Some(message.into());
         self
@@ -1005,6 +1034,10 @@ impl AppBackend for FakeBackend {
 
     fn queue(&self) -> &Queue {
         &self.queue
+    }
+
+    fn history(&self) -> &[TrackId] {
+        &self.history
     }
 
     fn player(&self) -> &PlayerState {

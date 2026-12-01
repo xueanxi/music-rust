@@ -68,6 +68,7 @@ fn state() -> StateFile {
         current: None,
         repeat: RepeatMode::Off,
         shuffle: false,
+        history: Vec::new(),
         volume: 72,
         muted: false,
         position_ms: 0,

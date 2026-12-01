@@ -6,6 +6,7 @@
   "current": 0,
   "repeat": "all",
   "shuffle": false,
+  "history": [],
   "volume": 72,
   "muted": false,
   "position_ms": 0,

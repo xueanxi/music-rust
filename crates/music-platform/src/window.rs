@@ -416,6 +416,7 @@ mod tests {
             current: None,
             repeat: music_core::RepeatMode::All,
             shuffle: false,
+            history: Vec::new(),
             volume: 72,
             muted: false,
             position_ms: 0,

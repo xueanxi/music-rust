@@ -1,4 +1,4 @@
-//! Left navigation: the three views (`docs/ui.md` §1, §4, §6).
+//! Left navigation: the four views (`docs/ui.md` §1, §4, §6).
 //!
 //! Items are 44 high, 6-radius, selected items get `#2F2F33`. The accessible
 //! name is exactly the view label, because kittest and UIA query by it.
@@ -9,9 +9,10 @@ use music_core::ViewKind;
 use super::theme;
 use crate::app::UiState;
 
-const VIEWS: [(ViewKind, &str); 3] = [
+const VIEWS: [(ViewKind, &str); 4] = [
     (ViewKind::All, "全部歌曲"),
     (ViewKind::Favorites, "收藏"),
+    (ViewKind::History, "最近播放"),
     (ViewKind::Queue, "播放队列"),
 ];
 
@@ -77,6 +78,6 @@ mod tests {
     #[test]
     fn view_labels_match_ui_md() {
         let labels: Vec<&str> = VIEWS.iter().map(|(_, label)| *label).collect();
-        assert_eq!(labels, vec!["全部歌曲", "收藏", "播放队列"]);
+        assert_eq!(labels, vec!["全部歌曲", "收藏", "最近播放", "播放队列"]);
     }
 }

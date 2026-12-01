@@ -57,6 +57,7 @@ fn sample_state() -> StateFile {
         current: Some(0),
         repeat: RepeatMode::All,
         shuffle: false,
+        history: Vec::new(),
         volume: 72,
         muted: false,
         position_ms: 0,
@@ -127,7 +128,7 @@ fn state_json_matches_golden_and_documented_shape() {
 
     let documented = json!({
         "version": 1, "queue": ["d:\\music\\a.mp3"], "current": 0,
-        "repeat": "all", "shuffle": false, "volume": 72, "muted": false,
+        "repeat": "all", "shuffle": false, "history": [], "volume": 72, "muted": false,
         "position_ms": 0, "sort_key": "title", "sort_dir": "asc",
         "window": { "x": 200, "y": 160, "w": 900, "h": 600, "dpi": 96 },
         "maximized": false
@@ -185,6 +186,7 @@ fn enums_use_the_documented_lowercase_wire_format() {
     for (view, wire) in [
         (ViewKind::All, r#""all""#),
         (ViewKind::Favorites, r#""favorites""#),
+        (ViewKind::History, r#""history""#),
         (ViewKind::Queue, r#""queue""#),
     ] {
         assert_eq!(serde_json::to_string(&view).unwrap(), wire);
