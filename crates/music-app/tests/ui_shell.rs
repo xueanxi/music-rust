@@ -590,7 +590,7 @@ fn backend_after_track_change(count: usize, current: usize) -> FakeBackend {
 }
 
 #[test]
-fn track_change_scrolls_the_current_row_into_view() {
+fn track_change_scrolls_and_highlights_the_current_row() {
     let size = egui::vec2(900.0, 600.0);
     let queue_state = || UiState {
         view: ViewKind::Queue,
@@ -611,16 +611,24 @@ fn track_change_scrolls_the_current_row_into_view() {
         "row 47 must start outside the virtualized viewport"
     );
 
-    let mut harness = harness_with(
-        App::new(Box::new(backend_after_track_change(100, 47)), queue_state()),
-        size,
-    );
+    let backend = backend_after_track_change(100, 47);
+    let current = backend
+        .queue()
+        .current_id()
+        .cloned()
+        .expect("a current track");
+    let mut harness = harness_with(App::new(Box::new(backend), queue_state()), size);
     harness.run();
     harness.run();
 
     assert!(
         present(&harness, "曲目047 - 测试 - 3:00"),
         "the playing row must be scrolled into view"
+    );
+    assert_eq!(
+        harness.state().state().selected.as_ref(),
+        Some(&current),
+        "the playing row must be highlighted like the locate target"
     );
     assert_eq!(
         harness.state().state().view,

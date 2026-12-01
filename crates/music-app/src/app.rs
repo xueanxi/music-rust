@@ -104,8 +104,8 @@ pub struct UiState {
     pub last_message: Option<String>,
     /// One-shot request to switch to the queue and reveal the current row.
     pub locate_current: bool,
-    /// One-shot request to scroll the current row into view after the playing
-    /// track changed, without changing the view, the search or the selection.
+    /// One-shot request to scroll the current row into view and highlight it
+    /// after the playing track changed, without changing the view or search.
     pub follow_current: bool,
 }
 
@@ -260,7 +260,8 @@ impl App {
         // frame) so the table sees queue rows and can scroll in the same pass.
         let reveal_current = std::mem::take(&mut state.locate_current);
         // Track changes ask for the same one-shot reveal, but without the
-        // locate button's view switch, search reset or selection change.
+        // locate button's view switch or search reset. The current row is
+        // highlighted below once it is known to be in the visible rows.
         let follow_current = std::mem::take(&mut state.follow_current);
         if reveal_current {
             state.view = ViewKind::Queue;
@@ -277,6 +278,11 @@ impl App {
         } else {
             None
         };
+        // A followed track gets the same highlight as the locate target, but
+        // only when its row is actually in the current view and filter.
+        if follow_current && scroll_to.is_some() {
+            state.selected = queue.current_id().cloned();
+        }
         let empty = empty_state(state, &rows);
 
         // 1. Transport gets the whole window width at the bottom.
@@ -535,7 +541,7 @@ impl App {
             match event {
                 PlaybackEvent::State(playback) => self.state.playback = playback,
                 // A new track started (double-click, next/prev, auto-advance).
-                // Reveal it once; the user can scroll away afterwards.
+                // Reveal and highlight it once; the user can scroll away later.
                 PlaybackEvent::TrackChanged { .. } => self.state.follow_current = true,
                 PlaybackEvent::TrackFailed { id, .. } => {
                     let name = self
