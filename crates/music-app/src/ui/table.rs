@@ -265,20 +265,11 @@ pub fn show(
             });
         });
 
-    // Keyboard navigation while a row (i.e. the list) has focus (§5).
+    // Enter while a row (i.e. the list) has focus (§5). ↑/↓ are global volume
+    // shortcuts and are consumed in `App::handle_global_keys` before the table
+    // is drawn, so they no longer move the selection.
     if let Some(index) = focused_row {
-        let (up, down, enter) = ui.input(|input| {
-            (
-                input.key_pressed(Key::ArrowUp),
-                input.key_pressed(Key::ArrowDown),
-                input.key_pressed(Key::Enter),
-            )
-        });
-        if down {
-            action = Some(TableAction::Select((index + 1).min(rows.len() - 1)));
-        } else if up {
-            action = Some(TableAction::Select(index.saturating_sub(1)));
-        } else if enter {
+        if ui.input(|input| input.key_pressed(Key::Enter)) {
             action = Some(TableAction::Activate(index));
         }
     }

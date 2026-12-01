@@ -193,6 +193,116 @@ fn space_toggles_only_when_search_has_no_focus() {
 }
 
 #[test]
+fn arrow_keys_drive_volume_and_tracks() {
+    let mut harness = harness();
+    harness.run();
+    let _ = harness.state_mut().take_commands();
+
+    harness.key_press(egui::Key::ArrowUp);
+    harness.run();
+    assert_eq!(
+        harness.state_mut().take_commands(),
+        vec![Command::SetVolume(75)],
+        "↑ raises the 70 volume by 5"
+    );
+
+    harness.key_press(egui::Key::ArrowDown);
+    harness.run();
+    assert_eq!(
+        harness.state_mut().take_commands(),
+        vec![Command::SetVolume(65)],
+        "↓ lowers the 70 volume by 5"
+    );
+
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run();
+    assert_eq!(harness.state_mut().take_commands(), vec![Command::Next]);
+
+    harness.key_press(egui::Key::ArrowLeft);
+    harness.run();
+    assert_eq!(harness.state_mut().take_commands(), vec![Command::Prev]);
+}
+
+#[test]
+fn arrow_volume_wins_over_the_focused_row() {
+    let mut harness = harness();
+    harness.run();
+
+    click(&harness, ROW_CLEAR);
+    harness.run();
+    let selected = harness
+        .state()
+        .state()
+        .selected
+        .clone()
+        .expect("a row should be selected");
+    let _ = harness.state_mut().take_commands();
+
+    // ui.md §5 gives ↑/↓ to the volume even while the list has focus; the old
+    // row navigation must not move the selection at the same time.
+    harness.key_press(egui::Key::ArrowDown);
+    harness.run();
+    assert_eq!(
+        harness.state_mut().take_commands(),
+        vec![Command::SetVolume(65)]
+    );
+    assert_eq!(
+        harness.state().state().selected.as_ref(),
+        Some(&selected),
+        "↓ must not move the selected row"
+    );
+}
+
+#[test]
+fn arrows_do_not_steal_keys_from_the_search_box() {
+    let mut harness = harness();
+    harness.run();
+
+    click(&harness, "搜索");
+    harness.run();
+    assert!(harness.state().state().editing_search);
+    let _ = harness.state_mut().take_commands();
+
+    for key in [
+        egui::Key::ArrowUp,
+        egui::Key::ArrowDown,
+        egui::Key::ArrowLeft,
+        egui::Key::ArrowRight,
+    ] {
+        harness.key_press(key);
+        harness.run();
+    }
+    assert!(
+        harness.state_mut().take_commands().is_empty(),
+        "arrow keys in the search box must stay text editing"
+    );
+}
+
+#[test]
+fn arrow_volume_fires_once_on_a_focused_slider() {
+    let mut harness = harness();
+    harness.run();
+
+    // Focusing the slider makes egui itself handle arrow keys; the global
+    // shortcut consumes the press first, so the volume moves exactly one step.
+    harness
+        .get_all_by_label("音量")
+        .next()
+        .expect("volume slider")
+        .focus();
+    harness.run();
+    let _ = harness.state_mut().take_commands();
+
+    harness.key_press(egui::Key::ArrowUp);
+    harness.run();
+    assert_eq!(
+        harness.state_mut().take_commands(),
+        vec![Command::SetVolume(75)],
+        "the focused slider must not add its own step"
+    );
+}
+
+#[test]
 fn repeat_and_shuffle_buttons_emit_their_commands() {
     let mut harness = harness();
     harness.run();

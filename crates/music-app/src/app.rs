@@ -571,6 +571,35 @@ impl App {
             self.state.folders_open = false;
             self.state.seek_preview_ms = None;
         }
+
+        // Text fields keep their arrow keys for caret movement. Everywhere
+        // else the arrows are transport shortcuts; consuming them here also
+        // stops the table and the volume slider from reacting to the same
+        // press (↑/↓ used to move the table selection).
+        if !(ctx.text_edit_focused() || self.state.editing_search) {
+            let (up, down, left, right) = ctx.input_mut(|input| {
+                (
+                    input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+                    input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+                    input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft),
+                    input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight),
+                )
+            });
+            if up || down {
+                let volume = self.backend.player().volume;
+                let next = stepped_volume(volume, up);
+                if next != volume {
+                    self.commands.push(Command::SetVolume(next));
+                }
+            }
+            if left {
+                self.commands.push(Command::Prev);
+            }
+            if right {
+                self.commands.push(Command::Next);
+            }
+        }
+
         let wants_text = ctx.egui_wants_keyboard_input() || self.state.editing_search;
         if !wants_text && ui.input(|input| input.key_pressed(egui::Key::Space)) {
             self.commands.push(Command::Toggle);
@@ -711,6 +740,19 @@ fn track_file_name(track: &Track) -> String {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| track.title.clone())
+}
+
+/// One arrow press: ±5, clamped to the player's 0–100 range (`docs/ui.md` §5).
+const VOLUME_STEP: u8 = 5;
+
+fn stepped_volume(volume: u8, up: bool) -> u8 {
+    if up {
+        volume
+            .saturating_add(VOLUME_STEP)
+            .min(music_core::MAX_VOLUME)
+    } else {
+        volume.saturating_sub(VOLUME_STEP)
+    }
 }
 
 /// eframe adapter: forwarding plus repaint throttling (§2.3).
@@ -988,6 +1030,16 @@ mod tests {
         assert_eq!(SortDir::parse("asc"), SortDir::Asc);
         assert_eq!(SortDir::Asc.flipped(), SortDir::Desc);
         assert_eq!(SortDir::Desc.flipped(), SortDir::Asc);
+    }
+
+    #[test]
+    fn arrow_volume_steps_by_five_and_clamps() {
+        assert_eq!(stepped_volume(70, true), 75);
+        assert_eq!(stepped_volume(70, false), 65);
+        assert_eq!(stepped_volume(98, true), 100);
+        assert_eq!(stepped_volume(100, true), 100);
+        assert_eq!(stepped_volume(3, false), 0);
+        assert_eq!(stepped_volume(0, false), 0);
     }
 
     #[test]
