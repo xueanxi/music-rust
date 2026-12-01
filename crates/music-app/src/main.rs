@@ -6,8 +6,15 @@
 use tracing_subscriber::EnvFilter;
 
 fn main() {
+    // Before anything can enumerate monitors: eframe/winit only becomes
+    // Per-Monitor-V2 DPI aware while creating the event loop, which happens
+    // after `restore_rect` reads the saved geometry. An unaware process sees
+    // every monitor at 96 DPI with virtualized bounds, so a 1000x700 window
+    // saved on a 120-DPI monitor was restored at 800x560.
+    let dpi_aware = music_platform::set_dpi_awareness();
     let config = music_app::AppConfig::from_env();
     let _guard = init_logging(&config);
+    tracing::info!(dpi_aware, "process DPI awareness");
     // GUI threads' panics go to stderr, which a windows-subsystem binary does
     // not have; keep them in the log file instead.
     std::panic::set_hook(Box::new(|info| {

@@ -98,7 +98,7 @@ E1 断言 `row_count == 13`，逐行比对 title/artist/problem；时长由 code
 
 ## 6. E2E（进程级）
 
-`crates/music-app/tests/e2e.rs`（6 个用例，串行执行，实测总耗时 < 14 s）：
+`crates/music-app/tests/e2e.rs`（7 个用例，串行执行，实测总耗时 < 25 s）：
 
 ```
 for each scenario:
@@ -112,7 +112,7 @@ for each scenario:
   PostMessageW(hwnd, WM_CLOSE) → 等待退出 ≤20 s，exit code 0
 ```
 
-**串行**：全局单实例互斥体是 per user 的，六条 E2E 在默认 `cargo test --workspace` 的并行 libtest 下会互相抢占。`e2e.rs` 用进程内 `E2E_LOCK` 串行化；`-E2E` 另外传 `--test-threads=1`。
+**串行**：全局单实例互斥体是 per user 的，七条 E2E 在默认 `cargo test --workspace` 的并行 libtest 下会互相抢占。`e2e.rs` 用进程内 `E2E_LOCK` 串行化；`-E2E` 另外传 `--test-threads=1`。
 
 **焦点安全**：仅“放在屏幕外”并不等于不抢焦点——创建可见窗口本身会激活它。E2E 模式下：
 1. `ViewportBuilder::with_position(-3000,0)` 创建，窗口从第一帧起就在屏幕外；
@@ -178,7 +178,7 @@ for each scenario:
 
 - [ ] `tools/verify.ps1` 全绿（fmt/clippy/test/coverage）
 - [ ] 白名单文件 100%，全局 lines ≥ 90%
-- [ ] 六条 E2E 全绿，且运行期间 `window_rect.right <= 0`
+- [ ] 七条 E2E 全绿，且运行期间 `window_rect.right <= 0`
 - [ ] kittest 交互用例全绿；三张离屏截图人工确认中文与版式
 - [ ] `tools/mem-baseline.ps1` 稳态 ≤ 50 MB、峰值 ≤ 80 MB，写入 `docs/memory-log.md`
 - [ ] 性能预算六项达标

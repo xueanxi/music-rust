@@ -20,6 +20,9 @@ use crate::config::AppConfig;
 use crate::playback_thread::PlaybackHandle;
 use crate::wiring::{Built, E2E_INTERVAL};
 
+/// DPI assumed when Windows reports none (decisions.md P13.1).
+const DEFAULT_DPI: u32 = 96;
+
 /// Frame host handed to eframe.
 pub struct Host {
     app: App,
@@ -33,7 +36,7 @@ pub struct Host {
     pid: u32,
     last_e2e: Instant,
     last_push: Instant,
-    last_pushed: Option<(u32, u32, i32, i32)>,
+    last_pushed: Option<(u32, u32, i32, i32, u32, bool)>,
     shutdown_done: bool,
     autoplay_done: bool,
     fonts_ready: bool,
@@ -92,38 +95,78 @@ impl Host {
                 let _ = music_platform::show_no_activate(hwnd);
             }
             self.hwnd = hwnd.0 as usize;
+            // winit 0.30's own WM_DPICHANGED handling loops when a drag crosses
+            // a mixed-DPI boundary (winit #4600); re-apply Microsoft's contract
+            // on top of it. No-op if it cannot be installed.
+            if !music_platform::install_dpi_drag_fix(hwnd) {
+                warn!("the WM_DPICHANGED drag fix is not installed");
+            }
             self.write_instance(self.hwnd);
             info!(hwnd = self.hwnd, "window ready");
             // Points vs physical pixels: reassert the exact saved geometry.
-            let _ = music_platform::place_window(
-                hwnd,
-                &music_platform::Rect::new(
-                    self.window.x,
-                    self.window.y,
-                    self.window.w as i32,
-                    self.window.h as i32,
-                ),
-            );
-            let rect = music_platform::window_rect(hwnd);
-            if let Some(rect) = rect {
+            // A maximized window must keep its maximized flag, so never place
+            // one with a normal rect.
+            if !self.maximized {
+                let _ = music_platform::place_window(
+                    hwnd,
+                    &music_platform::Rect::new(
+                        self.window.x,
+                        self.window.y,
+                        self.window.w as i32,
+                        self.window.h as i32,
+                    ),
+                );
+            }
+            // Read back what the window really is: `place_window` can land on
+            // another monitor with a different DPI, and Windows then applies
+            // its own resize. The live rect/DPI is the only trustworthy truth.
+            if let Some(placement) = music_platform::window_placement(hwnd) {
                 self.window = WindowState {
-                    x: rect.x,
-                    y: rect.y,
-                    w: rect.w.max(0) as u32,
-                    h: rect.h.max(0) as u32,
-                    dpi: music_platform::window_dpi(hwnd),
+                    x: placement.rect.x,
+                    y: placement.rect.y,
+                    w: placement.rect.w.max(0) as u32,
+                    h: placement.rect.h.max(0) as u32,
+                    dpi: placement.dpi,
                 };
-                if self.config.e2e_dump.is_some() && rect.x + rect.w > 0 {
-                    // AGENTS.md: automation must never touch a real screen.
-                    error!(
-                        rect = ?(rect.x, rect.y, rect.w, rect.h),
-                        "E2E window is on a visible monitor; aborting"
-                    );
-                    std::process::exit(3);
+                self.maximized = placement.maximized;
+            }
+            if self.config.e2e_dump.is_some() {
+                if let Some(rect) = music_platform::window_rect(hwnd) {
+                    if rect.x + rect.w > 0 {
+                        // AGENTS.md: automation must never touch a real screen.
+                        error!(
+                            rect = ?(rect.x, rect.y, rect.w, rect.h),
+                            "E2E window is on a visible monitor; aborting"
+                        );
+                        std::process::exit(3);
+                    }
                 }
             }
             self.window_ready = true;
         }
+    }
+
+    /// Sample the live window geometry/DPI/maximized state.
+    ///
+    /// This is what makes a drag or resize reach `state.json`: reading the
+    /// window once at startup (the previous behaviour) meant the saved geometry
+    /// was frozen at launch, so a window dragged to the other monitor reopened
+    /// on the old one at the old size.
+    fn sync_window(&mut self) {
+        if !self.window_ready || self.hwnd == 0 {
+            return;
+        }
+        let Some(placement) = music_platform::window_placement_raw(self.hwnd) else {
+            return;
+        };
+        self.window = WindowState {
+            x: placement.rect.x,
+            y: placement.rect.y,
+            w: placement.rect.w.max(0) as u32,
+            h: placement.rect.h.max(0) as u32,
+            dpi: placement.dpi,
+        };
+        self.maximized = placement.maximized;
     }
 
     fn write_instance(&self, hwnd: usize) {
@@ -192,14 +235,28 @@ impl Host {
         }
     }
 
-    /// Push the UI-owned persistence fields at most every 2 s (state.json is
-    /// debounced for 2 s anyway).
-    fn push_ui_state(&mut self) {
-        if self.last_push.elapsed() < Duration::from_secs(2) {
+    /// Push the UI-owned persistence fields to the backend.
+    ///
+    /// Debounced to one push every 2 s while a drag is in progress, plus a
+    /// forced push on shutdown so the final geometry always lands. Ignored until
+    /// the HWND exists: before that the only rect available is the pre-install
+    /// one, whose DPI is the previous session's.
+    fn push_ui_state(&mut self, force: bool) {
+        if !self.window_ready {
             return;
         }
-        let key = (self.window.w, self.window.h, self.window.x, self.window.y);
-        if self.last_pushed == Some(key) {
+        if !force && self.last_push.elapsed() < Duration::from_secs(2) {
+            return;
+        }
+        let key = (
+            self.window.w,
+            self.window.h,
+            self.window.x,
+            self.window.y,
+            self.window.dpi,
+            self.maximized,
+        );
+        if !force && self.last_pushed == Some(key) {
             return;
         }
         self.last_pushed = Some(key);
@@ -238,15 +295,8 @@ impl Host {
             error!(?rect, "E2E snapshot aborted: window is visible");
             std::process::exit(3);
         }
-        if self.hwnd != 0 && rect[2] > rect[0] && rect[3] > rect[1] {
-            self.window = WindowState {
-                x: rect[0],
-                y: rect[1],
-                w: (rect[2] - rect[0]) as u32,
-                h: (rect[3] - rect[1]) as u32,
-                dpi: self.window.dpi,
-            };
-        }
+        // `sync_window` (called every frame) already refreshed `self.window` from
+        // the same window, including the DPI and the restore rect.
         let snapshot = self
             .app
             .e2e_snapshot(self.pid, rect, self.data_dir.display().to_string());
@@ -332,6 +382,11 @@ impl Host {
         self.shutdown_done = true;
         info!("shutting down");
 
+        // A move/resize right before closing must not be lost to the 2 s
+        // debounce: the backend saves whatever its last `UiState` carried.
+        self.sync_window();
+        self.push_ui_state(true);
+
         let (ack_tx, ack_rx) = crossbeam_channel::bounded(1);
         let _ = self.host_tx.send(HostRequest::Shutdown(ack_tx));
         let _ = ack_rx.recv_timeout(Duration::from_secs(1));
@@ -370,6 +425,7 @@ impl eframe::App for Host {
         }
 
         self.install_window();
+        self.sync_window();
         self.app.ui(ui);
         self.import_dropped(ui.ctx());
         if self.dispatch() {
@@ -378,7 +434,7 @@ impl eframe::App for Host {
             // for a transport toggle, so do not wait for the timer.
             ui.ctx().request_repaint();
         }
-        self.push_ui_state();
+        self.push_ui_state(false);
         self.maybe_autoplay();
         self.write_e2e();
         self.record_perf(ui);
@@ -430,15 +486,24 @@ pub fn run(config: AppConfig) -> eframe::Result {
     let read_only = built.read_only;
     let monitors = music_platform::MonitorList::enumerate();
     let rect = music_platform::restore_rect(&state, &monitors, config.window_pos);
-    let scale = music_platform::dpi_to_scale(if state.window.dpi == 0 {
-        96
-    } else {
-        state.window.dpi
-    });
+    // The viewport is built in logical points. Convert with the DPI of the
+    // monitor that will host the window (`restore_rect` already rescaled the
+    // physical rect for it), never with the DPI saved by the previous session:
+    // the saved DPI describes where the window *was*, not where it is going.
+    let target_dpi = monitors
+        .nearest(rect.center())
+        .map_or(DEFAULT_DPI, |monitor| monitor.dpi)
+        .max(96);
+    let (px, py, pw, ph) = music_platform::rect_to_points(&rect, target_dpi);
     let mut viewport = egui::ViewportBuilder::default()
-        .with_position(egui::pos2(rect.x as f32 / scale, rect.y as f32 / scale))
-        .with_inner_size(egui::vec2(rect.w as f32 / scale, rect.h as f32 / scale))
-        .with_min_inner_size(egui::vec2(720.0 / scale, 480.0 / scale))
+        .with_position(egui::pos2(px, py))
+        .with_inner_size(egui::vec2(pw, ph))
+        // ui.md §2 defines 720×480 in logical points; winit applies the
+        // monitor's scale factor, so the physical minimum follows the DPI.
+        .with_min_inner_size(egui::vec2(
+            music_platform::MIN_WINDOW_POINTS_W as f32,
+            music_platform::MIN_WINDOW_POINTS_H as f32,
+        ))
         .with_title("music-rust")
         .with_visible(true);
     if state.maximized && config.window_pos.is_none() {
@@ -449,11 +514,7 @@ pub fn run(config: AppConfig) -> eframe::Result {
         y: rect.y,
         w: rect.w.max(1) as u32,
         h: rect.h.max(1) as u32,
-        dpi: if state.window.dpi == 0 {
-            96
-        } else {
-            state.window.dpi
-        },
+        dpi: target_dpi,
     };
     let options = eframe::NativeOptions {
         viewport,

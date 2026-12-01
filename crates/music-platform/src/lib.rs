@@ -31,9 +31,11 @@ pub use single_instance::{
     SingleInstance, WM_APP_ACTIVATE,
 };
 pub use window::{
-    apply_dark_titlebar, dpi_to_scale, find_window, load_icon, logical_to_physical,
-    main_window_for_pid, make_no_activate, physical_to_logical, place_window, process_window_rect,
-    rect_touches_any_work_area, restore_rect, set_app_user_model_id, show_no_activate, window_dpi,
-    window_rect, window_rect_raw, window_scale,
+    apply_dark_titlebar, dpi_to_scale, find_window, install_dpi_drag_fix, load_icon,
+    logical_to_physical, main_window_for_pid, make_no_activate, min_window_size,
+    physical_to_logical, place_window, place_window_raw, process_window_rect, rect_to_points,
+    rect_touches_any_work_area, restore_rect, set_app_user_model_id, set_dpi_awareness,
+    show_no_activate, window_dpi, window_placement, window_placement_raw, window_rect,
+    window_rect_raw, window_scale, WindowPlacement, MIN_WINDOW_POINTS_H, MIN_WINDOW_POINTS_W,
 };
 pub use wma::{WmaFactory, WmaSource};

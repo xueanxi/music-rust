@@ -622,7 +622,11 @@ RPC_E_CHANGED_MODE`（T09 实测）。因此 `playback_thread::spawn` 接收的�
 - 深色标题栏：`DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE=20, &1, 4)`；`WM_SETTINGCHANGE` 时重设。
 - 图标：`include_bytes!` 的 32×32 ICO。
 - `AppUserModelID`：`SetCurrentProcessExplicitAppUserModelID("music-rust")`，保证任务栏分组独立。
-- 位置自检：创建后 200 ms `GetWindowRect`，若矩形与任何显示器工作区无交集 → 回退 900×600 居中（`MUSIC_WINDOW_POS` 存在时改为按 env 覆盖后重新自检一次）。
+- DPI 感知必须早于枚举：`main` 第一件事是 `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)`。winit 只在 `EventLoop::new`（即 `eframe::run_native` 内部）才设置感知，晚于 `restore_rect`；不感知时 `EnumDisplayMonitors`/`GetDpiForMonitor` 把每台显示器都报成 96 DPI 并返回虚拟化坐标（本机 1000×700@120 曾被还原成 800×560，2026-12-01 实测）。
+- 单位换算式：物理矩形 + 目标显示器 DPI → 逻辑 pt 用 `rect_to_points`（`restore_rect` 已按目标 DPI 缩放矩形）；`with_min_inner_size` 用 720×480 **逻辑 pt**，物理最小值由 `min_window_size(dpi)` 给出。
+- 几何采样：**每帧** `GetWindowPlacement` + `GetDpiForWindow`（最大化/最小化时取 `rcNormalPosition`，空矩形丢弃），把 x/y/w/h/dpi/maximized 变化去抖 2 s 推给 backend，退出前强制推一次。只在启动时读一次会让跨屏拖拽的位置、尺寸、DPI 全部丢失，下次启动回到旧屏幕旧尺寸。
+- 混合 DPI 拖动：winit 0.30 在 `WM_DPICHANGED` 里不用 `lParam` 的建议矩形，而是自己算尺寸再用 `MonitorFromWindow` + 1px nudge 把窗口推向它认定的显示器；跨 125%/200% 边界时这会留下骑跨边界的窗口并反复触发缩放（winit #4600/#4573/#4041）。`install_dpi_drag_fix` 子类化 wndproc：拖动期间（`WM_ENTERSIZEMOVE`..`WM_EXITSIZEMOVE`）把窗口摆回建议矩形，非拖动路径一律转发（decisions P13.3）。
+- 位置自检：创建后 `GetWindowRect`，若矩形与任何显示器工作区无交集 → 回退 900×600 居中（`MUSIC_WINDOW_POS` 存在时改为按 env 覆盖后重新自检一次）。
 
 ### 10.3 拖放
 

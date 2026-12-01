@@ -450,6 +450,69 @@ fn missing_folder_is_reported_but_the_app_stays_usable() {
     assert_eq!(app_count(&dir), 0);
 }
 
+/// A window moved/resized at runtime must reach `state.json`.
+///
+/// Regression for the multi-monitor bug: the host read the window geometry once
+/// at startup, so every later move/resize (including a drag to the other
+/// monitor, which also changes the DPI) was lost and the next launch restored
+/// the old screen at the old size. Everything here stays off-screen
+/// (x = -3000, right edge = -1900).
+#[test]
+fn window_geometry_is_persisted_after_a_move_and_resize() {
+    let _serial = serial();
+
+    // This test process is DPI-unaware by default, and Windows virtualizes
+    // `SetWindowPos`/`GetWindowRect` coordinates for an unaware caller even
+    // when the window belongs to a Per-Monitor-V2 process (a -3000,1100x650
+    // request landed at -3750,1375x813 on the 120-DPI machine). Match the app
+    // so the numbers below are real physical pixels.
+    let _ = music_platform::set_dpi_awareness();
+
+    let (_temp, dir) = seeded("geometry");
+    let mut app = spawn(&dir);
+
+    let first = app.wait_for("window placed", |snapshot| {
+        snapshot.window_rect[2] < 0 && snapshot.window_rect[3] > snapshot.window_rect[1]
+    });
+    assert!(first.window_rect[2] <= 0, "window on a visible monitor");
+
+    let info = music_platform::read_instance(&dir.join("data")).expect("instance.json");
+    assert!(
+        music_platform::place_window_raw(
+            info.hwnd,
+            &music_platform::Rect::new(-3000, 0, 1100, 650)
+        ),
+        "could not move and resize the window"
+    );
+    let moved = app.wait_for("tracked rect", |snapshot| {
+        snapshot.window_rect == [-3000, 0, -1900, 650]
+    });
+    assert!(moved.window_rect[2] <= 0, "window on a visible monitor");
+
+    // `push_ui_state` is debounced to 2 s, so allow the first push to catch up.
+    let start = Instant::now();
+    loop {
+        let saved = fs::read(dir.join("data/state.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<music_core::StateFile>(&bytes).ok());
+        if let Some(saved) = saved {
+            if saved.window.w == 1100 && saved.window.h == 650 {
+                assert_eq!(saved.window.x, -3000);
+                assert_eq!(saved.window.y, 0);
+                break;
+            }
+        }
+        assert!(
+            start.elapsed() < TIMEOUT,
+            "state.json never recorded the resized window"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let status = app.close();
+    assert!(status.success(), "exit status {status}");
+}
+
 /// `scan.failed_folders` reaching the snapshot is enough; this only proves the
 /// helper stays honest if a future change starts writing tracks for a missing
 /// folder.

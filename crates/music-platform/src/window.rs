@@ -3,19 +3,25 @@
 //!
 //! No function here creates a window, shows one, or calls `SetForegroundWindow`.
 
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::path::Path;
+use std::sync::atomic::{AtomicIsize, Ordering};
 
 use music_core::{StateFile, WindowState};
 use tracing::{debug, warn};
 use windows::core::{w, BOOL};
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::HiDpi::{
+    GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
 use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIconFromResourceEx, EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId,
-    IsWindowVisible, HICON, LR_DEFAULTCOLOR,
+    CallWindowProcW, CreateIconFromResourceEx, DefWindowProcW, EnumWindows, GetWindowPlacement,
+    GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, HICON,
+    LR_DEFAULTCOLOR, SW_SHOWMAXIMIZED, WINDOWPLACEMENT, WM_DPICHANGED, WM_ENTERSIZEMOVE,
+    WM_EXITSIZEMOVE, WNDPROC,
 };
 
 use crate::monitor::{MonitorList, Rect};
@@ -25,16 +31,186 @@ pub const DWMWA_DARK_MODE: u32 = 20;
 /// Pre-20H1 attribute number with the same meaning.
 pub const DWMWA_DARK_MODE_FALLBACK: u32 = 19;
 
-/// Minimum restored window size, physical pixels (decisions.md P13.2 ③).
-pub const MIN_WINDOW_W: i32 = 720;
-pub const MIN_WINDOW_H: i32 = 480;
+/// Minimum window size, logical points (ui.md §2: "默认 900×600，最小 720×480").
+/// It is converted to physical pixels for the monitor that hosts the window, so
+/// the UI never becomes smaller than the 720-point layout it was designed for.
+pub const MIN_WINDOW_POINTS_W: i32 = 720;
+pub const MIN_WINDOW_POINTS_H: i32 = 480;
 /// Fallback used when no geometry can be trusted (P13.2 ④ / §10.2).
 pub const DEFAULT_WINDOW_W: i32 = 900;
 pub const DEFAULT_WINDOW_H: i32 = 600;
 /// Fraction of the window that must land on some working area (P13.2 ②).
 pub const MIN_VISIBLE_FRACTION: f64 = 0.30;
-/// Title-bar height at 96 DPI; scaled for the saved DPI.
+/// Title-bar height at 96 DPI; scaled for the monitor DPI.
 const TITLE_BAR_HEIGHT_AT_96: i32 = 32;
+
+/// Make the process Per-Monitor-V2 DPI aware.
+///
+/// This must run **before** anything enumerates monitors: `restore_rect` is
+/// called before `eframe::run_native`, and winit only calls
+/// `SetProcessDpiAwarenessContext` while creating the event loop. Without this
+/// call `EnumDisplayMonitors`/`GetDpiForMonitor` report every monitor at 96 DPI
+/// with virtualized (logical) bounds, so a saved 1000×700 window on a 120-DPI
+/// monitor is restored at 800×560 and off-screen coordinates land on the wrong
+/// monitor. Returns whether the awareness was set by this call (false when the
+/// process was already aware, which is harmless).
+pub fn set_dpi_awareness() -> bool {
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }.is_ok()
+}
+
+/// Minimum window size for a monitor at `dpi`, in physical pixels.
+pub fn min_window_size(dpi: u32) -> (i32, i32) {
+    let scale = dpi_to_scale(dpi.max(96));
+    (
+        (MIN_WINDOW_POINTS_W as f32 * scale).round() as i32,
+        (MIN_WINDOW_POINTS_H as f32 * scale).round() as i32,
+    )
+}
+
+/// Which rect to apply on `WM_DPICHANGED`, per Microsoft's contract.
+///
+/// `learn.microsoft.com/windows/win32/hidpi/wm-dpichanged`: "we expect the
+/// application to reposition and resize the window according to the suggested
+/// rectangle in `lParam`". winit 0.30 instead keeps its own rect and nudges the
+/// window towards the monitor it believes owns the new DPI; on a mixed-DPI
+/// boundary that leaves the window straddling the boundary (or on the old
+/// monitor), Windows sends `WM_DPICHANGED` again, and every crossing jitters and
+/// grows the window (winit #4600, #4573, #4041).
+///
+/// Only a real drag is corrected: a programmatic move (`place_window`, restore,
+/// `MUSIC_WINDOW_POS`) must keep winit's behaviour, and a maximized/minimized
+/// window has no meaningful "suggested" normal rect.
+fn dpi_drag_target(
+    in_move_loop: bool,
+    applying: bool,
+    zoomed: bool,
+    iconic: bool,
+    suggested: Rect,
+) -> Option<Rect> {
+    if !in_move_loop || applying || zoomed || iconic {
+        return None;
+    }
+    if suggested.w <= 0 || suggested.h <= 0 {
+        return None;
+    }
+    Some(suggested)
+}
+
+/// Original window procedure of the window we hooked.
+static PREV_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+
+thread_local! {
+    /// `(inside WM_ENTERSIZEMOVE..WM_EXITSIZEMOVE, currently applying the fix)`.
+    static DRAG_FIX: Cell<(bool, bool)> = const { Cell::new((false, false)) };
+}
+
+/// Window procedure that adds the `WM_DPICHANGED` contract on top of winit's.
+unsafe extern "system" fn dpi_drag_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let prev = PREV_WNDPROC.load(Ordering::Acquire);
+    let result = if prev == 0 {
+        // SAFETY: unreachable in practice (install and dispatch share a thread);
+        // falling back to the default procedure keeps the window alive.
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    } else {
+        // SAFETY: `prev` is the pointer returned by `SetWindowLongPtrW`.
+        let prev: WNDPROC = unsafe { std::mem::transmute(prev) };
+        unsafe { CallWindowProcW(prev, hwnd, msg, wparam, lparam) }
+    };
+
+    match msg {
+        WM_ENTERSIZEMOVE => DRAG_FIX.with(|state| state.set((true, false))),
+        WM_EXITSIZEMOVE => DRAG_FIX.with(|state| state.set((false, false))),
+        WM_DPICHANGED if lparam.0 != 0 => {
+            use windows::Win32::UI::WindowsAndMessaging::{
+                SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
+            };
+            // SAFETY: for the duration of `WM_DPICHANGED` the message's `lParam`
+            // is a pointer to a `RECT`, and we are still inside that dispatch.
+            let suggested = unsafe { *(lparam.0 as *const RECT) };
+            let (in_move_loop, applying) = DRAG_FIX.with(Cell::get);
+            // SAFETY: plain queries on the window we own.
+            let (zoomed, iconic) = unsafe { (IsZoomed(hwnd).as_bool(), IsIconic(hwnd).as_bool()) };
+            let target = dpi_drag_target(
+                in_move_loop,
+                applying,
+                zoomed,
+                iconic,
+                Rect::new(
+                    suggested.left,
+                    suggested.top,
+                    suggested.right - suggested.left,
+                    suggested.bottom - suggested.top,
+                ),
+            );
+            if let Some(rect) = target {
+                let current = window_rect(hwnd);
+                // Usually winit's rect already equals Windows' suggestion (it
+                // differs by the border rounding, or by a whole monitor when its
+                // nudge misfires). Skip the call when there is nothing to undo,
+                // so a plain crossing stays a single resize.
+                if current != Some(rect) {
+                    debug!(?current, ?rect, "applying the WM_DPICHANGED suggested rect");
+                    DRAG_FIX.with(|state| state.set((true, true)));
+                    // SAFETY: re-placing our own window on the rect Windows asked for.
+                    unsafe {
+                        let _ = SetWindowPos(
+                            hwnd,
+                            None,
+                            rect.x,
+                            rect.y,
+                            rect.w,
+                            rect.h,
+                            SWP_NOACTIVATE | SWP_NOZORDER,
+                        );
+                    }
+                    DRAG_FIX.with(|state| state.set((true, false)));
+                }
+            }
+        }
+        _ => {}
+    }
+
+    result
+}
+
+/// Make `hwnd` follow Microsoft's `WM_DPICHANGED` contract while the user drags.
+///
+/// This works around winit 0.30's mixed-DPI drag feedback loop (winit #4600):
+/// without it, dragging a window from a 200 % monitor to a 125 % one switches
+/// the scale factor several times per crossing, leaves the window straddling
+/// the boundary, and grows it on every switch. See `docs/decisions.md` P13.3.
+///
+/// The hook only acts between `WM_ENTERSIZEMOVE` and `WM_EXITSIZEMOVE`, so
+/// programmatic moves keep winit's behaviour. Returns whether it was installed
+/// (a second call is a no-op, the process has one main window).
+pub fn install_dpi_drag_fix(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowLongPtrW, GWLP_WNDPROC};
+
+    if PREV_WNDPROC.load(Ordering::Acquire) != 0 {
+        return false;
+    }
+    // SAFETY: subclassing our own window; every message is forwarded to the
+    // previous procedure unless the `WM_DPICHANGED` contract applies.
+    let prev = unsafe {
+        SetWindowLongPtrW(
+            hwnd,
+            GWLP_WNDPROC,
+            dpi_drag_proc as *const () as usize as isize,
+        )
+    };
+    if prev == 0 {
+        warn!("SetWindowLongPtrW(GWLP_WNDPROC) failed; the DPI drag fix is off");
+        return false;
+    }
+    PREV_WNDPROC.store(prev, Ordering::Release);
+    debug!("installed the WM_DPICHANGED drag fix");
+    true
+}
 
 /// Toggle the immersive dark title bar. Returns whether Win11's attribute or
 /// the pre-20H1 fallback was accepted.
@@ -187,7 +363,8 @@ pub fn restore_rect(
     if state.window.dpi > 0 && target.dpi > 0 && state.window.dpi != target.dpi {
         rect = rect.scaled_for_dpi(state.window.dpi, target.dpi);
     }
-    rect = rect.clamp_size(MIN_WINDOW_W, MIN_WINDOW_H, target.work.w, target.work.h);
+    let (min_w, min_h) = min_window_size(target.dpi);
+    rect = rect.clamp_size(min_w, min_h, target.work.w, target.work.h);
 
     if let Some((x, y)) = env_override {
         rect.x = x;
@@ -195,7 +372,7 @@ pub fn restore_rect(
         return rect;
     }
 
-    let title_bar = title_bar_height(state.window.dpi, target.dpi);
+    let title_bar = title_bar_height(target.dpi);
     let visible = monitors.visible_fraction(&rect) >= MIN_VISIBLE_FRACTION;
     if !visible || !monitors.title_bar_visible(&rect, title_bar) {
         rect = rect.center_in(&target.work);
@@ -212,13 +389,76 @@ fn clamp_u32(value: u32) -> i32 {
     value.min(i32::MAX as u32) as i32
 }
 
-fn title_bar_height(saved_dpi: u32, monitor_dpi: u32) -> i32 {
-    let dpi = if saved_dpi > 0 {
-        saved_dpi
-    } else {
-        monitor_dpi.max(96)
-    };
+fn title_bar_height(dpi: u32) -> i32 {
+    let dpi = dpi.max(96);
     ((TITLE_BAR_HEIGHT_AT_96 as i64 * dpi as i64 + 48) / 96).clamp(1, i32::MAX as i64) as i32
+}
+
+/// Convert a physical rect (as stored in `state.json`) to egui logical points
+/// for a monitor at `dpi` (decisions.md P13.1: conversion lives here only).
+pub fn rect_to_points(rect: &Rect, dpi: u32) -> (f32, f32, f32, f32) {
+    let scale = dpi_to_scale(dpi);
+    (
+        rect.x as f32 / scale,
+        rect.y as f32 / scale,
+        rect.w as f32 / scale,
+        rect.h as f32 / scale,
+    )
+}
+
+/// Live geometry of a top-level window, sampled fresh (docs/architecture.md §10.2).
+///
+/// [`rect`](Self::rect) is always the *restore* rect: while maximized or
+/// minimized it is `GetWindowPlacement`'s `rcNormalPosition`, so persistence
+/// never records the maximized/minimized rectangle as the future window size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowPlacement {
+    pub rect: Rect,
+    pub maximized: bool,
+    pub dpi: u32,
+}
+
+/// Read the live position/size/maximized state/DPI of `hwnd`.
+///
+/// Sampling this every frame is how a drag between monitors (which changes both
+/// the rect and the DPI) reaches `state.json`; the old code read it once at
+/// startup and then only compared the stale copy against itself.
+pub fn window_placement(hwnd: HWND) -> Option<WindowPlacement> {
+    let mut placement = WINDOWPLACEMENT {
+        length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetWindowPlacement(hwnd, &mut placement) }.ok()?;
+
+    let maximized =
+        placement.showCmd == SW_SHOWMAXIMIZED.0 as u32 || unsafe { IsZoomed(hwnd) }.as_bool();
+    let minimized = unsafe { IsIconic(hwnd) }.as_bool();
+    let rect = if maximized || minimized {
+        // GetWindowRect would report the maximized (or the -32000,-32000
+        // minimized) rect; the restore rect is what belongs in state.json.
+        rect_from_win(placement.rcNormalPosition)
+    } else {
+        window_rect(hwnd)?
+    };
+    if rect.w <= 0 || rect.h <= 0 {
+        // A window that is being minimized/destroyed can report an empty rect;
+        // never let that become the persisted geometry.
+        return None;
+    }
+    Some(WindowPlacement {
+        rect,
+        maximized,
+        dpi: window_dpi(hwnd),
+    })
+}
+
+fn rect_from_win(rect: RECT) -> Rect {
+    Rect {
+        x: rect.left,
+        y: rect.top,
+        w: rect.right.saturating_sub(rect.left),
+        h: rect.bottom.saturating_sub(rect.top),
+    }
 }
 
 /// Read back a real window rect (the §10.2 self-check). No window is created.
@@ -300,6 +540,14 @@ pub fn window_rect_raw(hwnd: usize) -> Option<Rect> {
     window_rect(HWND(hwnd as *mut core::ffi::c_void))
 }
 
+/// [`window_placement`] for a handle stored as `usize` (see `instance.json`).
+pub fn window_placement_raw(hwnd: usize) -> Option<WindowPlacement> {
+    if hwnd == 0 {
+        return None;
+    }
+    window_placement(HWND(hwnd as *mut core::ffi::c_void))
+}
+
 /// Rect of the first visible top-level window owned by `pid`.
 pub fn process_window_rect(pid: u32) -> Option<Rect> {
     main_window_for_pid(pid).and_then(window_rect)
@@ -324,6 +572,14 @@ pub fn place_window(hwnd: HWND, rect: &Rect) -> bool {
         )
     }
     .is_ok()
+}
+
+/// [`place_window`] for a handle stored as `usize` (E2E tests and tooling).
+pub fn place_window_raw(hwnd: usize, rect: &Rect) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    place_window(HWND(hwnd as *mut core::ffi::c_void), rect)
 }
 
 /// Show a window without activating it (`SW_SHOWNOACTIVATE`).
@@ -480,6 +736,13 @@ mod tests {
                 expected: Rect::new(100, 100, 720, 480),
             },
             Case {
+                name: "the minimum is 720x480 logical points, scaled to the monitor DPI",
+                state: state(100, 100, 400, 300, 120, false),
+                monitors: two(120),
+                env: None,
+                expected: Rect::new(100, 100, 900, 600),
+            },
+            Case {
                 name: "too large is clamped to the work area",
                 state: state(0, 0, 3000, 2000, 96, false),
                 monitors: two(96),
@@ -499,6 +762,26 @@ mod tests {
                 monitors: MonitorList::new(vec![primary(96)]),
                 env: None,
                 expected: Rect::new(510, 220, 900, 600),
+            },
+            Case {
+                name: "saved on a 2x monitor and restored to a 1.25x monitor",
+                state: state(100, 100, 1440, 960, 192, false),
+                monitors: MonitorList::new(vec![Monitor::new(
+                    "PRIMARY",
+                    Rect::new(0, 0, 2560, 1440),
+                    Rect::new(0, 0, 2560, 1380),
+                    120,
+                    true,
+                )]),
+                env: None,
+                expected: Rect::new(100, 100, 900, 600),
+            },
+            Case {
+                name: "the physical minimum follows a 2x monitor",
+                state: state(100, 100, 300, 200, 192, false),
+                monitors: MonitorList::new(vec![primary(192)]),
+                env: None,
+                expected: Rect::new(100, 100, 1440, 960),
             },
             Case {
                 name: "dual monitor: saved secondary position is kept",
@@ -552,9 +835,48 @@ mod tests {
         assert_eq!(dpi_to_scale(0), 1.0);
         assert_eq!(logical_to_physical(100.0, 144), 150.0);
         assert!((physical_to_logical(150.0, 144) - 100.0).abs() < f32::EPSILON);
-        assert_eq!(title_bar_height(96, 96), 32);
-        assert_eq!(title_bar_height(144, 144), 48);
-        assert_eq!(title_bar_height(0, 144), 48);
+        assert_eq!(title_bar_height(96), 32);
+        assert_eq!(title_bar_height(144), 48);
+        assert_eq!(title_bar_height(0), 32);
+        assert_eq!(
+            rect_to_points(&Rect::new(300, 150, 900, 600), 144),
+            (200.0, 100.0, 600.0, 400.0)
+        );
+    }
+
+    #[test]
+    fn dpi_drag_fix_only_rewrites_the_rect_during_a_drag() {
+        let suggested = Rect::new(100, 50, 900, 600);
+        // A real drag: apply Windows' suggested rect (P13.3).
+        assert_eq!(
+            dpi_drag_target(true, false, false, false, suggested),
+            Some(suggested)
+        );
+        // Programmatic moves keep winit's behaviour.
+        assert_eq!(dpi_drag_target(false, false, false, false, suggested), None);
+        // Re-entrant call caused by our own SetWindowPos.
+        assert_eq!(dpi_drag_target(true, true, false, false, suggested), None);
+        // Maximized/minimized windows have no meaningful normal rect.
+        assert_eq!(dpi_drag_target(true, false, true, false, suggested), None);
+        assert_eq!(dpi_drag_target(true, false, false, true, suggested), None);
+        // A degenerate suggestion is ignored.
+        assert_eq!(
+            dpi_drag_target(true, false, false, false, Rect::new(0, 0, 0, 600)),
+            None
+        );
+        assert_eq!(
+            dpi_drag_target(true, false, false, false, Rect::new(0, 0, 900, 0)),
+            None
+        );
+    }
+
+    #[test]
+    fn minimum_size_is_logical_and_scales_with_the_monitor() {
+        assert_eq!(min_window_size(96), (720, 480));
+        assert_eq!(min_window_size(120), (900, 600));
+        assert_eq!(min_window_size(144), (1080, 720));
+        assert_eq!(min_window_size(192), (1440, 960));
+        assert_eq!(min_window_size(0), (720, 480));
     }
 
     #[test]

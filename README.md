@@ -38,7 +38,7 @@ E2E 专用钩子（`MUSIC_E2E_DUMP`、`MUSIC_E2E_AUTOPLAY`）见
 ```powershell
 tools/verify.ps1            # fmt + clippy + test
 tools/verify.ps1 -Full      # 上面 + 覆盖率门禁
-tools/verify.ps1 -E2E       # 6 条进程级 E2E
+tools/verify.ps1 -E2E       # 7 条进程级 E2E
 tools/verify.ps1 -Mem       # 内存基线（离屏）
 tools/perf.ps1              # 五项性能预算（冷启动/扫描/出声/seek/保存）
 ```
@@ -72,4 +72,4 @@ tools/perf.ps1              # 五项性能预算（冷启动/扫描/出声/seek/
 - 仅 Windows 11 / x64；不写注册表、不装服务
 - 内存：Release 下专用工作集稳态 ≤ 50 MB，峰值 ≤ 80 MB（测法与门禁见 testing.md）
 - 格式：v1 支持 MP3、WAV 与 WMA；解码器经 `AudioSource` / `SourceFactory` 可插拔，新增格式只需注册工厂与元数据读取器（WMA 用系统 Media Foundation，不打包第三方解码器）
-- 测试：全局覆盖率 ≥ 90%，`music-core` 白名单 100%，6 条进程级 E2E；自动化窗口必须离屏
+- 测试：全局覆盖率 ≥ 90%，`music-core` 白名单 100%，7 条进程级 E2E；自动化窗口必须离屏
