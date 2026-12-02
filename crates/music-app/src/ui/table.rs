@@ -549,6 +549,126 @@ mod tests {
         }
     }
 
+    /// Rows for `count` tracks; the sequence of titles is stable across calls.
+    fn rows_for<'a>(ids: &'a [TrackId], titles: &'a [String]) -> Vec<Row<'a>> {
+        ids.iter()
+            .zip(titles)
+            .map(|(id, title)| Row {
+                id,
+                path: "C:\\Music\\x.mp3",
+                title,
+                artist: "测试",
+                duration_ms: Some(180_000),
+                size_bytes: None,
+                missing: false,
+                failed: false,
+                favorite: false,
+            })
+            .collect()
+    }
+
+    /// One frame of the table; returns where `曲目047` was painted, if at all.
+    fn paint_frame(
+        ctx: &egui::Context,
+        rows: &[Row<'_>],
+        scroll_to: Option<usize>,
+        time: f64,
+    ) -> Option<f32> {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900.0, 600.0),
+                )),
+                time: Some(time),
+                ..Default::default()
+            },
+            |ui| {
+                show(
+                    ui,
+                    rows,
+                    None,
+                    SortKey::Title,
+                    SortDir::Asc,
+                    true,
+                    Empty::All,
+                    scroll_to,
+                );
+            },
+        );
+        output.textures_delta.clear();
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == "曲目047" => {
+                let rect = egui::Rect::from_min_size(text.pos, text.galley.size());
+                Some(rect.center().y)
+            }
+            _ => None,
+        })
+    }
+
+    /// `314` = the middle of the body (28-point header, 600-point table).
+    const CENTRE_Y: f32 = 314.0;
+
+    #[test]
+    fn scroll_to_centres_the_target_row_in_the_painted_output() {
+        let ctx = egui::Context::default();
+        theme::setup_fonts(&ctx);
+        theme::apply_style(&ctx);
+        let ids: Vec<TrackId> = (0..100).map(|i| TrackId(format!("track-{i}"))).collect();
+        let titles: Vec<String> = (0..100).map(|i| format!("曲目{i:03}")).collect();
+        let rows = rows_for(&ids, &titles);
+
+        let mut target_y = None;
+        for frame in 0..120 {
+            let scroll_to = (frame == 1).then_some(47);
+            target_y = paint_frame(&ctx, &rows, scroll_to, frame as f64 / 60.0);
+        }
+
+        let target_y = target_y.expect("target row must be painted after locating");
+        assert!(
+            (target_y - CENTRE_Y).abs() <= 1.0,
+            "located row must be centred: painted y={target_y}, expected y={CENTRE_Y}"
+        );
+    }
+
+    /// The real failure: locate is pressed while a *short* view (favourites,
+    /// history, a filtered search) is showing, so the table's scroll bounds are
+    /// near zero. The view then switches to the queue and asks for a deep row.
+    #[test]
+    fn scroll_to_centres_the_target_row_after_a_short_view() {
+        let ctx = egui::Context::default();
+        theme::setup_fonts(&ctx);
+        theme::apply_style(&ctx);
+        let ids: Vec<TrackId> = (0..100).map(|i| TrackId(format!("track-{i}"))).collect();
+        let titles: Vec<String> = (0..100).map(|i| format!("曲目{i:03}")).collect();
+        let all = rows_for(&ids, &titles);
+        let short = rows_for(&ids[..4], &titles[..4]);
+
+        // Four rows: the content is shorter than the viewport, so the scroll
+        // bounds stay at zero.
+        for frame in 0..5 {
+            assert_eq!(
+                paint_frame(&ctx, &short, None, frame as f64 / 60.0),
+                None,
+                "曲目047 is not in the short view"
+            );
+        }
+
+        // Locate: the queue replaces the short view and row 47 must be centred.
+        let mut target_y = None;
+        for frame in 5..120 {
+            let scroll_to = (frame == 5).then_some(47);
+            target_y = paint_frame(&ctx, &all, scroll_to, frame as f64 / 60.0);
+        }
+
+        let target_y = target_y.expect("target row must be painted after locating");
+        assert!(
+            (target_y - CENTRE_Y).abs() <= 1.0,
+            "coming from a short view, the located row must still be centred: \
+             painted y={target_y}, expected y={CENTRE_Y}"
+        );
+    }
+
     #[test]
     fn durations_are_mm_ss() {
         assert_eq!(format_duration(0), "0:00");

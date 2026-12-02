@@ -576,6 +576,18 @@ fn locate_button_switches_to_the_queue_and_scrolls_to_the_current_track() {
         present(&harness, "曲目047 - 测试 - 3:00"),
         "the current queue row must be scrolled into view"
     );
+    let current = harness
+        .state()
+        .backend()
+        .queue()
+        .current_id()
+        .cloned()
+        .expect("current track");
+    assert_eq!(
+        harness.state().state().selected.as_ref(),
+        Some(&current),
+        "the revealed row must be the one that is playing"
+    );
 }
 
 #[test]
@@ -592,6 +604,40 @@ fn locate_without_a_current_track_keeps_the_view_and_toasts() {
 
     assert_eq!(harness.state().state().view, ViewKind::All);
     assert!(present(&harness, "当前没有正在播放的歌曲"));
+}
+
+#[test]
+fn locate_to_a_track_that_left_the_library_starts_the_queue_from_the_top() {
+    // Removing a folder (or cleaning missing entries) drops tracks from the
+    // library but not from the player queue, so the queue view no longer has a
+    // row for the track that is still playing.
+    let mut backend = FakeBackend::with_unique_queue(100, 47);
+    let id = backend
+        .queue()
+        .current_id()
+        .cloned()
+        .expect("a current track");
+    backend.library_mut().remove_track(&id);
+
+    let mut harness = harness_with(
+        App::new(Box::new(backend), UiState::default()),
+        egui::vec2(900.0, 600.0),
+    );
+    harness.run();
+
+    click(&harness, "定位当前歌曲");
+    harness.run();
+    harness.run();
+
+    assert_eq!(harness.state().state().view, ViewKind::Queue);
+    assert!(
+        harness.state().state().selected.is_none(),
+        "a track with no row must not leave a phantom highlight"
+    );
+    assert!(
+        present(&harness, "曲目000 - 测试 - 3:00"),
+        "the queue must start from the top instead of an inherited offset"
+    );
 }
 
 /// A backend that has just switched to `current`, as the playback thread

@@ -277,19 +277,33 @@ impl App {
             state.search.clear();
             state.search_applied.clear();
             state.search_changed_at = None;
-            state.selected = queue.current_id().cloned();
         }
         let rows = collect_rows(library, history, queue, state, favorites);
-        let scroll_to = if reveal_current || follow_current {
-            queue
-                .current_id()
-                .and_then(|id| rows.iter().position(|row| row.id == id))
+        // Resolve the reveal target by id, never by the playback index: the
+        // queue view drops rows whose track left the library (removed folder,
+        // deleted file, cleaned-up missing entry) while the queue itself keeps
+        // them, so index and row position are not interchangeable.
+        let target = queue
+            .current_id()
+            .and_then(|id| rows.iter().position(|row| row.id == id));
+        let scroll_to = if reveal_current {
+            // A locate must always land somewhere deterministic. With no target
+            // row, falling through would leave the table at the *previous*
+            // view's scroll offset, which reads as "jumped to some other song";
+            // show the queue from the top instead.
+            Some(target.unwrap_or(0))
+        } else if follow_current {
+            target
         } else {
             None
         };
-        // A followed track gets the same highlight as the locate target, but
-        // only when its row is actually in the current view and filter.
-        if follow_current && scroll_to.is_some() {
+        if reveal_current {
+            // Highlight only a row that is really there; otherwise the table
+            // would keep a phantom selection from the old view.
+            state.selected = target.map(|index| rows[index].id.clone());
+        } else if follow_current && scroll_to.is_some() {
+            // A followed track gets the same highlight as the locate target, but
+            // only when its row is actually in the current view and filter.
             state.selected = queue.current_id().cloned();
         }
         let empty = empty_state(state, &rows);

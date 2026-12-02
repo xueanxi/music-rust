@@ -366,6 +366,44 @@ impl LiveBackend {
         }
     }
 
+    /// Reconcile the queue mirror with the published player snapshot when the
+    /// lossy event channel has left it behind (see [`Self::drain_events`]).
+    ///
+    /// Only cheap comparisons run every frame; the clone-and-rebuild path is
+    /// taken solely on divergence. `history` follows the same rule as
+    /// `TrackChanged`, so a dropped event cannot cost a recency entry either.
+    fn resync_player_snapshot(&mut self) {
+        let Ok(snapshot) = self.player_state.read() else {
+            return;
+        };
+        let published = snapshot
+            .current
+            .and_then(|index| snapshot.queue.get(index))
+            .cloned();
+        // Compared against the mirrored *snapshot*, not the deduped `Queue`:
+        // the two are rebuilt from one another, so a duplicate id can never
+        // make this disagree forever and force a clone on every frame.
+        let mirrored = self
+            .player
+            .current
+            .and_then(|index| self.player.queue.get(index))
+            .cloned();
+        let diverged = published != mirrored || snapshot.queue.len() != self.player.queue.len();
+        if !diverged {
+            return;
+        }
+        drop(snapshot);
+        self.refresh_player_snapshot();
+        if published.is_some() && published.as_ref() != mirrored.as_ref() {
+            if let Some(id) = published {
+                self.history.record(id);
+            }
+            // `TrackChanged` normally persists the new `current`; keep the
+            // restore point (P13) correct when that event was the one dropped.
+            self.save(SaveRequest::State);
+        }
+    }
+
     /// The playback thread has closed the decoder; write the new title/artist
     /// into the file, then update the library row and persist it. A failed
     /// write leaves the row exactly as it was so the list never claims a value
@@ -487,6 +525,11 @@ impl AppBackend for LiveBackend {
             self.sync_player(&event);
             out.push(event);
         }
+        // `TrackChanged`/`QueueChanged` are not critical, so a full event
+        // channel drops them. A stale `current` makes 「定位当前歌曲」 jump to the
+        // *previous* track, so the mirror is reconciled against the published
+        // snapshot after every drain instead of trusting the channel.
+        self.resync_player_snapshot();
         self.poll_persist_errors();
         self.poll_host();
         out
@@ -631,6 +674,25 @@ mod tests {
         dir: &std::path::Path,
         tag_writer: Arc<dyn TagWriter>,
     ) -> (LiveBackend, Sender<PlaybackEvent>, Sender<HostRequest>) {
+        let (backend, events, host, _lock) =
+            backend_with_player_lock(library, history, player, dir, tag_writer);
+        (backend, events, host)
+    }
+
+    /// Same as [`backend_with_writer`], but also hands back the published
+    /// snapshot the playback thread writes to.
+    fn backend_with_player_lock(
+        library: Library,
+        history: History,
+        player: PlayerState,
+        dir: &std::path::Path,
+        tag_writer: Arc<dyn TagWriter>,
+    ) -> (
+        LiveBackend,
+        Sender<PlaybackEvent>,
+        Sender<HostRequest>,
+        Arc<RwLock<PlayerState>>,
+    ) {
         let (persist, persist_errors) = persist_thread::spawn(
             JsonRepo::new(dir, music_platform::Win32Writer::default()),
             Persisted::new(
@@ -644,11 +706,12 @@ mod tests {
             ),
         );
         let (events, event_rx) = crossbeam_channel::bounded(8);
+        let player_state = Arc::new(RwLock::new(player.clone()));
         let (backend, channels) = LiveBackend::new(
             library,
             history,
-            player.clone(),
-            Arc::new(RwLock::new(player)),
+            player,
+            Arc::clone(&player_state),
             Arc::new(AtomicU64::new(0)),
             Arc::new(IdleScanner),
             tag_writer,
@@ -657,7 +720,7 @@ mod tests {
             event_rx,
             "C:/tmp".to_owned(),
         );
-        (backend, events, channels.host_tx)
+        (backend, events, channels.host_tx, player_state)
     }
 
     fn backend_for(
@@ -693,6 +756,54 @@ mod tests {
             problem: None,
             added_seq: 1,
         }
+    }
+
+    /// `TrackChanged` is not a critical event, so a full channel drops it. The
+    /// queue mirror must still follow the published snapshot: otherwise
+    /// 「定位当前歌曲」 targets the previous track and the list jumps to the
+    /// wrong row.
+    #[test]
+    fn a_dropped_track_change_does_not_leave_the_queue_mirror_on_the_previous_track() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ids: Vec<TrackId> = ["a", "b"].map(|name| TrackId(name.to_owned())).to_vec();
+        let mut library = Library::new();
+        for id in &ids {
+            let path = dir.path().join(format!("{}.mp3", id.0));
+            library.tracks.insert(id.clone(), track_at(id, &path));
+        }
+        let mut player = idle_player();
+        player.queue = ids.clone();
+        player.current = Some(0);
+        let (mut backend, events, _host, published) = backend_with_player_lock(
+            library,
+            History::new(),
+            player,
+            dir.path(),
+            Arc::new(FakeTagWriter::default()),
+        );
+
+        // The playback thread already opened track 1 and published that, but
+        // only a position tick reached the UI.
+        published.write().expect("lock").current = Some(1);
+        events
+            .send(PlaybackEvent::Position {
+                position_ms: 200,
+                duration_ms: Some(180_000),
+            })
+            .expect("send position");
+
+        backend.drain_events();
+
+        assert_eq!(
+            backend.queue().current_id(),
+            Some(&ids[1]),
+            "the mirror must follow the published snapshot even without TrackChanged"
+        );
+        assert_eq!(
+            backend.history().first(),
+            Some(&ids[1]),
+            "a lost TrackChanged must not cost the recency entry either"
+        );
     }
 
     #[test]
