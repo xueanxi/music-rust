@@ -67,7 +67,7 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | **P5** | 双击 = 当前视图整体成为队列，从该行开始播放 |
 | **P6** | 队列支持拖拽排序与单曲移除；拖拽后当前项跟着 TrackId 走 |
 | **P7** | 空格 = 播放/暂停，↑/↓ = 音量 ±5，←/→ = 上一首/下一首，**均仅当焦点不在文本输入框**（文本输入框内保留光标移动）；Tab 焦点遍历保留 |
-| **P8** | 不做：右键**上下文菜单**（右键歌曲行改为直接打开编辑弹窗，见 P23）、拼音搜索、m3u、托盘、全局热键、歌词、EQ、音量归一化、多语言、在线功能、自动更新、封面 |
+| **P8** | 不做：拼音搜索、m3u、托盘、全局热键、歌词、EQ、音量归一化、多语言、自动更新、封面；仅保留歌曲行右键菜单「改名 / 识别歌曲」（P23/P26），不扩展其他在线功能 |
 | **P9** | 外部文件不接管：不注册打开方式、不解析命令行文件参数 |
 | **P10** | 拖文件夹进窗口 = 导入（与按钮等价）；拖单个文件无反应；多个文件夹按顺序排队 |
 | **P11** | 记住文件夹，启动后台重扫；扫描不到的曲目标记 `problem = Missing` 并灰显，**不自动删除**；提供“清理失效项”。重扫会刷新已有曲目的标题/艺术家/专辑/时长/文件大小（保留 `TrackId`、`added_seq`、收藏；本批标签不可读时不覆盖旧文本） |
@@ -86,9 +86,10 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | **P20** | 恢复队列时若 `state.json` 中的 TrackId 不在库里 → 丢弃该项并记日志（不重建、不 panic） |
 | **P21** | 播放中切歌（双击、上一首/下一首、自动下一首）时，列表把当前播放行滚到视口中央一次并高亮该行（选中它）；**不**切换视图、**不**清空搜索。当前行不在当前视图或过滤结果中时不滚动、不提示、不改选中；手动「◎ 定位」仍按 `ui.md` §5 切到「播放队列」并清空搜索 |
 | **P22** | 「最近播放」= 历史播放列表：播放线程确认打开曲目（`TrackChanged`）即记一条，**每首只留一条**，重复播放移到最前；上限 **200 首不同歌曲**，满了静默丢最旧，不提示；顺序固定“最近在前”，**不参与列头排序**（列头不可点）；双击按 P5 把当前视图（过滤后）整体成队列并从该行往下播；**没有**清空入口，只能靠 200 条自然淘汰或删歌；记录持久化在 `state.json` 的 `history`；加载时丢弃不在曲库里的 id（同 P20 思路），删歌/移除文件夹/清理失效项后立刻瘦身；行内操作与其他视图一致（♡ 与 🗑 都在） |
-| **P23** | 右键歌曲行 → **直接**打开「编辑歌曲信息」弹窗（不是上下文菜单），只改标题/艺术家，默认填入当前值；`放弃`/`Esc` 不写盘，`保存`/`Enter` 写回原文件。写标签走播放线程握手：当前曲目先 flush + `close` 解码器，避免 `id3`/ASF 重写移动数据时读到半截文件；保存期间该曲目进入 Idle，**不自动续播**。格式：MP3 ID3v2.4（保留其他帧、移除 ID3v1）、WAV `LIST/INFO` 的 `INAM`/`IART`（保留其他 INFO 子块与音频块；UTF-8 + NUL）、WMA ASF Content Description（保留其余 3 个字段、更新头大小/对象数/File Properties 文件大小）。成功：更新内存行与 `library.json`，清除该行的 `MetaUnreadable`，提示 `已保存：<文件名>`；失败：原行与文件都不变，提示 `保存失败：<文件名>（<错误>）`。标题 trim 后不能为空；艺术家可为空（清除该字段）。缺失行右键只提示、不打开。写失败时临时文件删除，原文件保持字节不变 |
+| **P23** | 右键歌曲行弹出上下文菜单：`改名` 打开「编辑歌曲信息」弹窗，`识别歌曲` 走 P26。编辑只改标题/艺术家，默认填入当前值；`放弃`/`Esc` 不写盘，`保存`/`Enter` 写回原文件。写标签走播放线程握手：当前曲目先 flush + `close` 解码器，避免 `id3`/ASF 重写移动数据时读到半截文件；保存期间该曲目进入 Idle，**不自动续播**。格式：MP3 ID3v2.4（保留其他帧、移除 ID3v1）、WAV `LIST/INFO` 的 `INAM`/`IART`（保留其他 INFO 子块与音频块；UTF-8 + NUL）、WMA ASF Content Description（保留其余 3 个字段、更新头大小/对象数/File Properties 文件大小）。成功：更新内存行与 `library.json`，清除该行的 `MetaUnreadable`，提示 `已保存：<文件名>`；失败：原行与文件都不变，提示 `保存失败：<文件名>（<错误>）`。标题 trim 后不能为空；艺术家可为空（清除该字段）。缺失行只提示、不打开编辑/识别。写失败时临时文件删除，原文件保持字节不变 |
 | **P24** | 歌曲列表在「艺术家」与「时长」之间显示「文件大小」列：扫描时读取文件字节数并随 `library.json` 持久化，重扫与标签写回后刷新；B/KB/MB/GB 按 1024 进制、保留一位小数（B 不带小数）；缺失行显示「缺失」，未知显示「--」；列头可排序（`sort_key = "size"`），`None` 永远排最后 |
 | **P25** | 默认窗口 **720×480**（与最小尺寸相同）。新建 profile 直接按此开窗；已有 `state.json` 在首次运行本版本时，按保存的 DPI 把窗口缩到 720×480 逻辑点，并在数据目录写一次 `.window-720x480` 标记；之后用户再调整尺寸不再覆盖。目的：200% DPI 下省掉约 0.5 MP 的 GL/egui 缓冲（125% 实测 900×600→720×480 约 −1.6 MB；192 DPI 按实测 5.3 MB/MP 估，1763×1069→1440×960 约 −2.7 MB）。 |
+| **P26** | 歌曲识别仅使用 AHA Music 的免登录 quick 接口：上传原始音频字节到 `POST https://aha-music.com/identify`，multipart 字段 `sample` + 恰好 8 个空格的 `marker`；返回 `data.title` 与全部 `data.artists[*].name`（逗号连接）。成功后通过 P23 的同一 `UpdateTrackTags` 握手写回标题/艺术家，**不改文件名**。同一时刻最多一个识别任务；缺失文件、空文件、超过 99 MiB、无匹配、限流或服务错误只提示，不破坏原标签。识别在短期工作线程执行，UI 不阻塞；不实现需要登录 + Turnstile 的 full-scan，也不静默重试。上传前提示 `正在识别：<文件名>`，让用户知道音频会发送到 AHA Music |
 
 ## 3. 技术决策
 
@@ -100,7 +101,7 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | **T4** | 元数据：MP3 用 `id3 1.17`（失败隔离好，`NoTag` 与损坏可区分）；WAV 用自带的 RIFF 读取器（`fmt `/`data` 算时长，`LIST/INFO` 的 INAM/IART/IPRD 作标签）；WMA 用 ASF 头（play duration − preroll、Content Description / WM/AlbumTitle）；标签缺失回退文件名 |
 | **T5** | 输出：WASAPI 共享模式，`AUTOCONVERTPCM \| SRC_DEFAULT_QUALITY \| EVENTCALLBACK`；源格式固定 44.1k/2ch/f32；`IAudioClient::Initialize(SHARED, …, 0 periodicity)` |
 | **T6** | 缓冲：`crossbeam_channel::bounded(10)`，每块 2048 帧（约 46 ms，合计约 460 ms）；解码端 `send_timeout(50ms)` 轮询取消 |
-| **T7** | 线程：UI / 扫描 / 播放（含解码）/ 输出（sink 内部）/ 持久化，共 5 条；关停协议见 `architecture.md` §7 |
+| **T7** | 线程：UI / 扫描 / 播放（含解码）/ 输出（sink 内部）/ 持久化，共 5 条常驻线程；识别时按需启动 1 条短期工作线程（T27）。关停协议见 `architecture.md` §7 |
 | **T8** | 字体：运行时用 `memmap2` 映射 `C:\Windows\Fonts\msyh.ttc`，经 `FontData::from_blob(Arc<Mmap>, 0)` 零拷贝注册（实测私有内存增量 0.0 MB，图集 16384×32 ≈ 2 MB）；缺失时回退 egui 默认字体并告警（中文会方框）。**不打包第三方字体**（授权与体积都不划算） |
 | **T9** | 持久化拆两个 repo：`LibraryRepo`（变更驱动，防抖 500 ms）与 `StateRepo`（退出/切歌/暂停，节流 2 s）；由独立 persist 线程写 |
 | **T10** | 扫描：`ScanSession` + `ScanId` + 按文件夹差集；同一时刻仅一个会话，新请求取消旧的；`Finished{ok:false}` 不参与差集 |
@@ -119,6 +120,8 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | **T23** | WMA：解码走 Windows Media Foundation `IMFSourceReader`（`wav`/`pcm` 不引入第三方库），输出 16-bit PCM 后转 f32；ASF 头由 `music-codec/src/asf.rs` 解析，扫描不碰 COM；`MFStartup` 进程一次、SourceReader 只在播放线程（MTA）创建；seek 后按首包时间戳丢弃到目标位置；`music-platform/src/wma.rs` 属桌面 glue，排除覆盖率统计，由 5 个解码测试 + WMA E2E 覆盖 |
 | **T24** | 删除歌曲：行尾垃圾桶 → 二次确认（危险红）→ `Command::DeleteTrack`；播放线程先 `Transport::close()` 释放文件句柄，再从队列移除并回 `TrackDeleted`；backend 收到 ack 后 `remove_file`、删曲库/收藏并保存。当前曲目删除后停在 Idle，不自动跳下一首；删除失败（权限/占用）保留曲库行并提示，避免“列表没了文件还在” |
 | **T25** | 字体图集上限：每帧读 `font_image_size()`，RGBA 超过 **4 MiB** 且距上次重建 ≥5 s，就用 1 ulp 的 `FontTweak.scale` 重新 `set_fonts`（egui 只在字体定义变化时重建，`FontData::eq` 先比 tweak，不会 memcmp 20 MB 字体），清空图集后只重栅格化可见字形。实测 200% DPI、2654 个汉字 × 3 个字号可涨到 16384×512 = **32 MB**；一屏 10–20 行约 2 MB，50 行 4 MB，故 4 MiB 约留两屏余量。代价：重建帧 1–3 ms，快速滚动时最多每 5 s 一次。测试：`crates/music-app/tests/atlas.rs` + `theme::tests`。 |
+| **T26** | 在线识别传输：`music-platform/src/http.rs` 直接用 Windows WinHTTP（HTTPS + 系统代理），不引入 reqwest/rustls；multipart 以 64 KiB 块流式写文件，响应上限 8 MiB，解析/连接/发送/接收超时分别为 30/30/120/120 s。`music-app/src/song_id.rs` 只负责 AHA 协议、限额与 JSON 解析 |
+| **T27** | 识别任务：UI 只设置 `UiState::identifying` 并发 `UiRequest::IdentifySong`；Host 起短期线程，通过 `crossbeam_channel::bounded(1)` 回传 `Result<(title, artist), String>`。Host 每 100 ms 轮询，成功时调用 `App::finish_identification` 将普通 `Command::UpdateTrackTags` 放入既有命令队列，后续统一经 `dispatch`/`route` 走 P23 的播放线程握手与失败语义 |
 
 
 ## 4. 关键规则

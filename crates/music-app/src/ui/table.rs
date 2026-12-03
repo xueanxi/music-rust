@@ -90,6 +90,8 @@ pub enum TableAction {
     Delete(usize),
     /// Right-click: open the title/artist editor for this row.
     Edit(usize),
+    /// Identify the row's audio and replace its title/artist tags.
+    Identify(usize),
 }
 
 #[derive(Default)]
@@ -337,10 +339,20 @@ pub fn show(
                 if response.has_focus() {
                     focused_row = Some(index);
                 }
-                if action.is_none() && response.secondary_clicked() {
-                    action = Some(TableAction::Edit(index));
+                if response.secondary_clicked() {
                     response.request_focus();
-                } else if action.is_none() && response.double_clicked() {
+                }
+                response.context_menu(|ui| {
+                    if action.is_none() && ui.button("改名").clicked() {
+                        action = Some(TableAction::Edit(index));
+                        ui.close();
+                    }
+                    if action.is_none() && ui.button("识别歌曲").clicked() {
+                        action = Some(TableAction::Identify(index));
+                        ui.close();
+                    }
+                });
+                if action.is_none() && response.double_clicked() {
                     action = Some(TableAction::Activate(index));
                 } else if action.is_none() && response.clicked() {
                     action = Some(TableAction::Select(index));

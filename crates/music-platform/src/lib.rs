@@ -11,6 +11,7 @@ pub mod audio;
 pub mod dialog;
 pub mod font;
 pub mod fs_atomic;
+pub mod http;
 pub mod monitor;
 pub mod single_instance;
 pub mod window;
@@ -23,6 +24,7 @@ pub use audio::{create_sink, AudioSinkKind, WasapiSink};
 pub use dialog::pick_folders;
 pub use font::{load_from as load_system_cjk_from, load_system_cjk, SystemFont, SYSTEM_CJK_FONT};
 pub use fs_atomic::{FailPolicy, Win32Writer};
+pub use http::{HttpClient, HttpError, HttpResponse};
 pub use monitor::{Monitor, MonitorList, Rect};
 pub use single_instance::{
     acquire, activate, activate_event_name, activate_raw, bring_to_front, bring_to_front_raw,

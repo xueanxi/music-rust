@@ -1,7 +1,7 @@
 # music-rust — agent rules
 
-Project: a low-memory MP3 player for Windows 11 x64 (Rust). Status: design under review —
-no production code yet. Source of truth for decisions: `docs/decisions.md`.
+Project: a low-memory MP3 player for Windows 11 x64 (Rust). Status: active implementation —
+source of truth for decisions: `docs/decisions.md`.
 
 ## Hard rules
 

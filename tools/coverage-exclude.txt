@@ -13,5 +13,6 @@ music-platform/src/window.rs
 music-platform/src/single_instance.rs
 music-platform/src/dialog.rs
 music-platform/src/font.rs
+music-platform/src/http.rs
 music-platform/src/audio/wasapi.rs
 music-platform/src/wma.rs

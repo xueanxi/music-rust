@@ -16,6 +16,7 @@ pub mod perf;
 pub mod persist_thread;
 pub mod playback_thread;
 pub mod scan_bridge;
+pub mod song_id;
 pub mod transport_real;
 pub mod ui;
 pub mod wiring;

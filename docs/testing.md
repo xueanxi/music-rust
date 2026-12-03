@@ -30,7 +30,7 @@ cargo llvm-cov report --json --summary-only > target/coverage.json
 - 白名单：`timeline.rs`、`volume.rs`、`library/mod.rs`、`queue/mod.rs`、`player/mod.rs`、`scan/mod.rs`、`repo/mod.rs`。每个文件配表驱动用例清单（用例名 ↔ 分支）。
 - `model.rs` **不在**白名单：它只有结构体与 derive，llvm-cov 不产生可执行行记录（首次门禁实测 `MISSING`）；其契约由 `tests/contract.rs` 的精确字符串 golden 保证。
 - 不白名单：`ports.rs`（只有签名）、`model.rs`/`error.rs`（只有 derive）、`ui/*.rs`（渲染代码行数虚高，靠 kittest 交互覆盖）。
-- `tools/coverage-exclude.txt` 只允许：`music-app/src/{main,wiring,playback_thread,persist_thread}.rs`、`music-platform/src/{window,single_instance,dialog,font}.rs`、`music-platform/src/audio/wasapi.rs`、`music-platform/src/wma.rs`、`music-core/src/test_support.rs`；前一组由桌面会话的 E2E 与手动 MC-5 覆盖，`test_support.rs` 只在 `test-support` feature 下编译、本身就是测试代码。它们都不计入全局数字，但仍会被 `cargo llvm-cov` 统计在 lcov 里；脚本按后缀匹配扣除并打印 `excluded from global`。
+- `tools/coverage-exclude.txt` 只允许：`music-app/src/{main,wiring,playback_thread,persist_thread}.rs`、`music-platform/src/{window,single_instance,dialog,font,http}.rs`、`music-platform/src/audio/wasapi.rs`、`music-platform/src/wma.rs`、`music-core/src/test_support.rs`；前一组由桌面会话的 E2E 与手动 MC-5/MC-12 覆盖，`test_support.rs` 只在 `test-support` feature 下编译、本身就是测试代码。它们都不计入全局数字，但仍会被 `cargo llvm-cov` 统计在 lcov 里；脚本按后缀匹配扣除并打印 `excluded from global`。
 - 基线：`tools/coverage-baseline.json` 入仓；全局下降 > 0.5% 失败。
 - 所有覆盖率命令必须 `--workspace`，不允许只跑单个 crate。
 
@@ -95,7 +95,8 @@ E1 断言 `row_count == 13`，逐行比对 title/artist/problem；时长由 code
 - **`egui` 依赖必须显式开 `default_fonts`**：`egui_kittest` 会把 egui 以 `default-features = false` 拉进来，缺这个 feature 时所有测试 panic “No glyph for 'p' … Installed fonts: []”。
 - 用 `Harness::new_ui_state(|ui, app: &mut App| app.ui(ui), App::new())` 才能拿到 `harness.state()`；`Harness::new_ui` 返回 `Harness<()>`，断不到状态。
 - 覆盖：四视图空态、13 行列表、搜索过滤/无结果、排序切换、选中/双击播放、收藏、文件夹 popover、两个确认对话框、缺失行、文本框中按空格不切歌、↑/↓ 调音量与 ←/→ 切歌（列表焦点下仍调音量、焦点在音量滑块时不重复步进、文本框内不抢键）、行高与列宽（读节点矩形）、音量拖动、定位当前歌曲（切队列并滚动到当前行）、切歌自动跟随并高亮当前行（不切视图/不改搜索，过滤掉时不改选中）、删除确认与四视图垃圾桶、最近播放（最近在前、列头不可点、双击成队列）。
-- 右键编辑（`ui_editor.rs`）：右键打开且标题/艺术家/文件名预填、`放弃` 与 `Esc` 不产生命令、`保存` 只发一条 trim 后的 `UpdateTrackTags`、空艺术家允许、空标题保持弹窗并显示“标题不能为空”、缺失行只提示不打开。文本字段用 `accesskit_node_builder().set_label(...)` 命名（保留 `TextEdit` 自己的值元数据），kittest 以 `TextInput` + `标题`/`艺术家` 定位。
+- 右键编辑与识别（`ui_editor.rs` / `ui_identify.rs`）：右键先弹出 `改名` / `识别歌曲` 菜单；`改名` 打开且标题/艺术家/文件名预填、`放弃` 与 `Esc` 不产生命令、`保存` 只发一条 trim 后的 `UpdateTrackTags`、空艺术家允许、空标题保持弹窗并显示“标题不能为空”、缺失行只提示不打开。识别覆盖请求排队、忙碌互斥、成功转 `UpdateTrackTags`、失败提示、缺失文件不请求。文本字段用 `accesskit_node_builder().set_label(...)` 命名（保留 `TextEdit` 自己的值元数据），kittest 以 `TextInput` + `标题`/`艺术家` 定位。
+- AHA 协议（`music-app/src/song_id.rs`）：marker 恰好 8 空格、成功 JSON 的多艺术家拼接、无匹配、坏 JSON、429/422/5xx 错误映射、MIME 与 99 MiB 限额。`music-platform/src/http.rs` 是 Win32 glue，排除覆盖率；其 URL/multipart 构造由单元测试覆盖，真实上传用 `raw/test2.mp3` 手工验证（MC-12）。
 - **不做图像快照**：egui 0.37 的 `kittest` 快照渲染器需要 `wgpu` feature（实测缺它会 panic "No default renderer available"），而 wgpu 会引入 260 MB 级内存与大量编译时间；跨机器字体版本差异也让像素基线不可靠。
 - 视觉检查用真实进程的离屏 `PrintWindow` 截图（glow 后端实测可截、非黑屏），产物落 `target/screenshots/`，只作人工审阅，不进 CI 门禁。
 - kittest 注意：只有可见行在树里；相同文案可能出现两次（sizing pass），点击用 `get_all_by_label().next()`，只判断存在性用 `query_all_by_label`（`get_all` 在零匹配时会 panic）；`Harness::run()` 在应用无条件 `request_repaint()` 时会 `ExceededMaxSteps`，测试构建需关闭该行为。

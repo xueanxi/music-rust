@@ -1,13 +1,13 @@
 //! eframe host: owns the [`App`], dispatches its commands/requests, keeps the
 //! E2E snapshot fresh and performs the §7 shutdown protocol on window close.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::Sender;
+use crossbeam_channel::{Receiver, Sender};
 use eframe::CreationContext;
 use music_core::AtomicWriter;
-use music_core::{Command, WindowState};
+use music_core::{Command, TrackId, WindowState};
 use music_platform::{
     clear_instance, pick_folders, process_window_rect, set_app_user_model_id, InstanceInfo,
     SingleInstance, Win32Writer,
@@ -18,10 +18,16 @@ use crate::app::{App, UiRequest};
 use crate::backend::HostRequest;
 use crate::config::AppConfig;
 use crate::playback_thread::PlaybackHandle;
+use crate::song_id::AhaClient;
 use crate::wiring::{Built, E2E_INTERVAL};
 
 /// DPI assumed when Windows reports none (decisions.md P13.1).
 const DEFAULT_DPI: u32 = 96;
+
+struct PendingIdentification {
+    id: TrackId,
+    result: Receiver<Result<(String, String), String>>,
+}
 
 /// Frame host handed to eframe.
 pub struct Host {
@@ -43,6 +49,7 @@ pub struct Host {
     atlas_budget: crate::ui::theme::AtlasBudget,
     window_ready: bool,
     hwnd: usize,
+    identification: Option<PendingIdentification>,
     // --- MUSIC_PERF=1 only (docs/testing.md §8) ---
     perf: crate::perf::Perf,
 }
@@ -68,6 +75,7 @@ impl Host {
             atlas_budget: crate::ui::theme::AtlasBudget::new(),
             window_ready: false,
             hwnd: 0,
+            identification: None,
             perf: crate::perf::Perf::new(Instant::now()),
         }
     }
@@ -190,7 +198,7 @@ impl Host {
 
     /// Returns whether anything was handed to another thread, i.e. whether a
     /// reply event is now in flight.
-    fn dispatch(&mut self) -> bool {
+    fn dispatch(&mut self, now: f64) -> bool {
         let mut sent = false;
         let commands = self.app.take_commands();
         for command in commands {
@@ -223,9 +231,57 @@ impl Host {
                 UiRequest::ToggleFavorite(id) => {
                     let _ = self.host_tx.send(HostRequest::ToggleFavorite(id));
                 }
+                UiRequest::IdentifySong { id, path } => {
+                    self.start_identification(id, path, now);
+                }
             }
         }
         sent
+    }
+
+    fn start_identification(&mut self, id: TrackId, path: String, now: f64) {
+        if self.identification.is_some() {
+            warn!("ignoring identification request while another is running");
+            return;
+        }
+        let (result_tx, result_rx) = crossbeam_channel::bounded(1);
+        let worker_path = path.clone();
+        let spawned = std::thread::Builder::new()
+            .name("song-identification".to_owned())
+            .spawn(move || {
+                let result = AhaClient::new()
+                    .identify(Path::new(&worker_path))
+                    .map(|song| (song.title, song.artist))
+                    .map_err(|error| error.to_string());
+                let _ = result_tx.send(result);
+            });
+        if let Err(error) = spawned {
+            self.app
+                .finish_identification(id, Err(format!("无法启动识别线程：{error}")), now);
+            return;
+        }
+        self.identification = Some(PendingIdentification {
+            id,
+            result: result_rx,
+        });
+    }
+
+    fn poll_identification(&mut self, now: f64) {
+        let finished =
+            self.identification
+                .as_ref()
+                .and_then(|pending| match pending.result.try_recv() {
+                    Ok(result) => Some((pending.id.clone(), result)),
+                    Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                        Some((pending.id.clone(), Err("识别线程异常结束".to_owned())))
+                    }
+                    Err(crossbeam_channel::TryRecvError::Empty) => None,
+                });
+        let Some((id, result)) = finished else {
+            return;
+        };
+        self.identification = None;
+        self.app.finish_identification(id, result, now);
     }
 
     /// Drag-and-drop import: every dropped directory becomes a folder, files
@@ -382,6 +438,7 @@ impl Host {
             return;
         }
         self.shutdown_done = true;
+        self.identification = None;
         info!("shutting down");
 
         // A move/resize right before closing must not be lost to the 2 s
@@ -445,9 +502,11 @@ impl eframe::App for Host {
 
         self.install_window();
         self.sync_window();
+        let now = ui.ctx().input(|input| input.time);
+        self.poll_identification(now);
         self.app.ui(ui);
         self.import_dropped(ui.ctx());
-        if self.dispatch() {
+        if self.dispatch(now) {
             // The reply (state/mode/volume event) lands after this frame. Idle
             // repaints are 500 ms apart, which reads as "the button did nothing"
             // for a transport toggle, so do not wait for the timer.
@@ -462,6 +521,8 @@ impl eframe::App for Host {
         // freeze (the playback thread keeps running in the background).
         let interval = if self.config.e2e_dump.is_some() {
             Duration::from_millis(50)
+        } else if self.identification.is_some() {
+            Duration::from_millis(100)
         } else {
             match self.app.playback() {
                 music_core::PlaybackState::Playing | music_core::PlaybackState::Loading => {

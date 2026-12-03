@@ -54,7 +54,8 @@ windows = { version = "0.62", features = [
   "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem",
   "Win32_System_Com", "Win32_System_Com_StructuredStorage",
   "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_Variant",
-  "Win32_Media_Audio", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm",
+  "Win32_Media_Audio", "Win32_Media_MediaFoundation", "Win32_Networking_WinHttp",
+  "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm",
 ] }
 memmap2 = "0.9"
 eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
@@ -759,3 +760,28 @@ symphonia 没有解码器，改由 Media Foundation 输出 16-bit PCM，再在 `
 
 `music-core`、`ui/`、队列、收藏、持久化零改动。集成测试用 `FakeSource`（正弦波）证明：
 未注册扩展名 → `UnsupportedFormat`；注册后 → 可播放、可 seek。
+
+## 12. 在线歌曲识别（P26）
+
+```
+ui/table.rs
+  └─ TableAction::Identify(index)
+      └─ App::apply_table_action
+          ├─ UiState::identifying = Some(TrackId)
+          ├─ UiRequest::IdentifySong { id, path }
+          └─ Host::start_identification
+              └─ 短期线程：AhaClient::identify(path)
+                  ├─ music-platform::HttpClient（WinHTTP，流式 multipart）
+                  └─ POST https://aha-music.com/identify
+                      fields: sample=<audio bytes>, marker="<8 spaces>"
+              └─ bounded(1) → Host::poll_identification（100 ms）
+                  └─ App::finish_identification
+                      └─ 入队 Command::UpdateTrackTags
+                          └─ 同帧 dispatch/route（复用 P23 握手）
+```
+
+- `music-app/src/song_id.rs` 定义 `IdentifiedSong { title, artist }`、`SongIdError` 与 `AhaClient`；只依赖 `serde_json` 和 `music-platform` 的 HTTP 封装。
+- `music-platform/src/http.rs` 是唯一的 WinHTTP FFI 边界；`music-app` 保持 `#![deny(unsafe_code)]`。
+- quick 路径无需 cookie、CSRF、Authorization 或轮询；不实现 full-scan。
+- 上传限额 99 MiB，响应上限 8 MiB；文件以 64 KiB 块流式发送，不把整首歌曲读入内存。
+- 任一失败都保留原标签；成功写回仍由 `UpdateTrackTags` → `TrackTagsReady` → `TagWriter` 的现有链路完成。

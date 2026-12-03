@@ -1,71 +1,23 @@
 //! kittest coverage for the right-click tag editor (`docs/ui.md` §4.2).
 
 use egui_kittest::{kittest::Queryable, Harness};
-use music_app::ui::theme;
-use music_app::{App, FakeBackend, UiState};
+use music_app::App;
 use music_core::{Command, TrackId};
+
+mod test_support;
+use test_support::{click, harness, harness_with, right_click, set_field};
 
 const ROW_CLEAR: &str = "晴天 - 周杰伦 - 4:29";
 const ROW_MISSING: &str = "旧梦 - 未知艺术家 - 缺失，缺失";
 const CLEAR_ID: &str = r"d:\music\01 晴天.mp3";
 
-fn harness_with(size: egui::Vec2) -> Harness<'static, App> {
-    Harness::builder()
-        .with_size(size)
-        .with_context_setup(|ctx| {
-            theme::setup_fonts(ctx);
-            theme::apply_style(ctx);
-        })
-        .build_ui_state(
-            |ui, app: &mut App| app.ui(ui),
-            App::new(Box::new(FakeBackend::sample()), UiState::default()),
-        )
-}
-
-fn harness() -> Harness<'static, App> {
-    harness_with(egui::vec2(900.0, 700.0))
-}
-
-fn right_click(harness: &mut Harness<'_, App>, label: &str) {
-    {
-        let node = harness
-            .get_all_by_label(label)
-            .next()
-            .unwrap_or_else(|| panic!("no row labelled {label:?}"));
-        node.click_secondary();
-    }
-    harness.run();
-}
-
-fn click(harness: &mut Harness<'_, App>, label: &str) {
-    {
-        let node = harness
-            .get_all_by_label(label)
-            .next()
-            .unwrap_or_else(|| panic!("no node labelled {label:?}"));
-        node.click();
-    }
-    harness.run();
-}
-
-fn set_field(harness: &mut Harness<'_, App>, label: &str, value: &str) {
-    {
-        let node = harness.get_by_role_and_label(egui::Role::TextInput, label);
-        node.set_text_value_accesskit(value);
-    }
-    harness.run();
-}
-
 fn open_editor(harness: &mut Harness<'_, App>) {
     right_click(harness, ROW_CLEAR);
-    assert!(
-        harness.state().state().editor.is_some(),
-        "right-click must open the editor"
-    );
+    click(harness, "改名");
 }
 
 #[test]
-fn right_click_opens_a_prefilled_editor_and_selects_the_row() {
+fn rename_menu_opens_a_prefilled_editor_and_selects_the_row() {
     let mut harness = harness();
     harness.run();
     open_editor(&mut harness);
@@ -203,6 +155,7 @@ fn right_click_on_a_missing_row_only_toasts() {
     harness.run();
 
     right_click(&mut harness, ROW_MISSING);
+    click(&mut harness, "改名");
 
     assert!(harness.state().state().editor.is_none());
     assert!(harness.state_mut().take_commands().is_empty());

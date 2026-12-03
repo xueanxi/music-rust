@@ -100,6 +100,8 @@ pub struct UiState {
     pub dialog: Option<Dialog>,
     /// Open right-click tag editor, if any.
     pub editor: Option<TrackEdit>,
+    /// Track whose audio is currently being identified by the host worker.
+    pub identifying: Option<TrackId>,
     pub toast: Option<Toast>,
     /// Drag preview for the progress bar; `None` when not dragging.
     pub seek_preview_ms: Option<u64>,
@@ -128,6 +130,7 @@ impl Default for UiState {
             folders_open: false,
             dialog: None,
             editor: None,
+            identifying: None,
             toast: None,
             seek_preview_ms: None,
             playback: PlaybackState::Idle,
@@ -171,6 +174,11 @@ impl UiState {
 pub enum UiRequest {
     AddFolder,
     ToggleFavorite(TrackId),
+    /// Upload this track to the song-identification service.
+    IdentifySong {
+        id: TrackId,
+        path: String,
+    },
 }
 
 /// Read-only view of the model plus the two event drains (§2.3, verbatim).
@@ -239,6 +247,29 @@ impl App {
 
     pub fn push_request(&mut self, request: UiRequest) {
         self.requests.push(request);
+    }
+
+    /// Consume the host worker's answer. A successful identification becomes a
+    /// normal queued tag update so the playback/backend handshake stays unchanged.
+    pub fn finish_identification(
+        &mut self,
+        id: TrackId,
+        result: Result<(String, String), String>,
+        now: f64,
+    ) {
+        if self.state.identifying.as_ref() != Some(&id) {
+            return;
+        }
+        self.state.identifying = None;
+        match result {
+            Ok((title, artist)) => {
+                self.show_toast(format!("识别成功：{title} - {artist}，正在保存"), now);
+                self.push_command(Command::UpdateTrackTags { id, title, artist });
+            }
+            Err(error) => {
+                self.show_toast(format!("识别失败：{error}"), now);
+            }
+        }
     }
 
     /// Frame entry point. Pure UI: no eframe, no OS handles.
@@ -752,7 +783,8 @@ fn apply_table_action(
         | TableAction::Activate(index)
         | TableAction::ToggleFavorite(index)
         | TableAction::Delete(index)
-        | TableAction::Edit(index) => index,
+        | TableAction::Edit(index)
+        | TableAction::Identify(index) => index,
     }) else {
         return;
     };
@@ -783,6 +815,23 @@ fn apply_table_action(
                 row.title.to_owned(),
                 row.artist.to_owned(),
             ));
+        }
+        TableAction::Identify(_) => {
+            state.selected = Some(row.id.clone());
+            if row.missing {
+                state.toast = Some(Toast::new(format!("该文件已缺失：{}", file_name(row)), now));
+                return;
+            }
+            if state.identifying.is_some() {
+                state.toast = Some(Toast::new("已有歌曲正在识别，请稍候".to_owned(), now));
+                return;
+            }
+            state.identifying = Some(row.id.clone());
+            state.toast = Some(Toast::new(format!("正在识别：{}", file_name(row)), now));
+            requests.push(UiRequest::IdentifySong {
+                id: row.id.clone(),
+                path: row.path.to_owned(),
+            });
         }
         TableAction::Activate(index) => {
             if row.missing {
