@@ -118,13 +118,13 @@ impl MetadataReader for Id3Reader {
 
 /// ID3v2.4 allows a text frame to carry multiple null-separated values. The model has one artist
 /// string, so keep the first value (the list UI has nowhere to put the rest).
-fn first_artist(tag: &Tag) -> Option<String> {
+pub(crate) fn first_artist(tag: &Tag) -> Option<String> {
     let value = tag.artists()?.into_iter().find(|value| !value.is_empty())?;
     tag_text(Some(value))
 }
 
 /// Trimmed tag value, with legacy GBK hidden behind a Latin-1 declaration repaired.
-fn tag_text(value: Option<&str>) -> Option<String> {
+pub(crate) fn tag_text(value: Option<&str>) -> Option<String> {
     let value = value?;
     let repaired = crate::text::repair_latin1(value);
     let value = repaired.as_deref().unwrap_or(value);

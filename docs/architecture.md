@@ -9,7 +9,7 @@
 
 ```
 music-core        纯逻辑，无 OS、无 UI
-music-codec       symphonia 解码（MP3/WAV）+ ASF 元数据（WMA）+ id3 / RIFF INFO / ASF 标签读写
+music-codec       symphonia 解码（MP3/WAV）+ ASF 元数据（WMA）+ id3 / RIFF INFO / WAV 内嵌 ID3 / ASF 标签读写
 music-platform    WASAPI、Media Foundation（WMA）、Win32 窗口/单实例/字体/文件对话框
 music-app         egui 界面 + 装配 + 线程驱动（bin: music-rust）
 ```

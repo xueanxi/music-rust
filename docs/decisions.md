@@ -86,7 +86,7 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | **P20** | 恢复队列时若 `state.json` 中的 TrackId 不在库里 → 丢弃该项并记日志（不重建、不 panic） |
 | **P21** | 播放中切歌（双击、上一首/下一首、自动下一首）时，列表把当前播放行滚到视口中央一次并高亮该行（选中它）；**不**切换视图、**不**清空搜索。当前行不在当前视图或过滤结果中时不滚动、不提示、不改选中；手动「◎ 定位」仍按 `ui.md` §5 切到「播放队列」并清空搜索 |
 | **P22** | 「最近播放」= 历史播放列表：播放线程确认打开曲目（`TrackChanged`）即记一条，**每首只留一条**，重复播放移到最前；上限 **200 首不同歌曲**，满了静默丢最旧，不提示；顺序固定“最近在前”，**不参与列头排序**（列头不可点）；双击按 P5 把当前视图（过滤后）整体成队列并从该行往下播；**没有**清空入口，只能靠 200 条自然淘汰或删歌；记录持久化在 `state.json` 的 `history`；加载时丢弃不在曲库里的 id（同 P20 思路），删歌/移除文件夹/清理失效项后立刻瘦身；行内操作与其他视图一致（♡ 与 🗑 都在） |
-| **P23** | 右键歌曲行弹出上下文菜单：`改名` 打开「编辑歌曲信息」弹窗，`识别歌曲` 走 P26。编辑只改标题/艺术家，默认填入当前值；`放弃`/`Esc` 不写盘，`保存`/`Enter` 写回原文件。写标签走播放线程握手：当前曲目先 flush + `close` 解码器，避免 `id3`/ASF 重写移动数据时读到半截文件；保存期间该曲目进入 Idle，**不自动续播**。格式：MP3 ID3v2.4（保留其他帧、移除 ID3v1）、WAV `LIST/INFO` 的 `INAM`/`IART`（保留其他 INFO 子块与音频块；UTF-8 + NUL）、WMA ASF Content Description（保留其余 3 个字段、更新头大小/对象数/File Properties 文件大小）。成功：更新内存行与 `library.json`，清除该行的 `MetaUnreadable`，提示 `已保存：<文件名>`；失败：原行与文件都不变，提示 `保存失败：<文件名>（<错误>）`。标题 trim 后不能为空；艺术家可为空（清除该字段）。缺失行只提示、不打开编辑/识别。写失败时临时文件删除，原文件保持字节不变 |
+| **P23** | 右键歌曲行弹出上下文菜单：`改名` 打开「编辑歌曲信息」弹窗，`识别歌曲` 走 P26。编辑只改标题/艺术家，默认填入当前值；`放弃`/`Esc` 不写盘，`保存`/`Enter` 写回原文件。写标签走播放线程握手：当前曲目先 flush + `close` 解码器，避免 `id3`/ASF 重写移动数据时读到半截文件；保存期间该曲目进入 Idle，**不自动续播**。格式：MP3 ID3v2.4（保留其他帧、移除 ID3v1）、WAV `LIST/INFO` 的 `INAM`/`IART`（保留其他 INFO 子块与音频块；UTF-8 + NUL），若 WAV 同时带内嵌 `id3 ` 块则同步更新其 `TIT2`/`TPE1` 并保留其他帧、WMA ASF Content Description（保留其余 3 个字段、更新头大小/对象数/File Properties 文件大小）。成功：更新内存行与 `library.json`，清除该行的 `MetaUnreadable`，提示 `已保存：<文件名>`；失败：原行与文件都不变，提示 `保存失败：<文件名>（<错误>）`。标题 trim 后不能为空；艺术家可为空（清除该字段）。缺失行只提示、不打开编辑/识别。写失败时临时文件删除，原文件保持字节不变 |
 | **P24** | 歌曲列表在「艺术家」与「时长」之间显示「文件大小」列：扫描时读取文件字节数并随 `library.json` 持久化，重扫与标签写回后刷新；B/KB/MB/GB 按 1024 进制、保留一位小数（B 不带小数）；缺失行显示「缺失」，未知显示「--」；列头可排序（`sort_key = "size"`），`None` 永远排最后 |
 | **P25** | 默认窗口 **720×480**（与最小尺寸相同）。新建 profile 直接按此开窗；已有 `state.json` 在首次运行本版本时，按保存的 DPI 把窗口缩到 720×480 逻辑点，并在数据目录写一次 `.window-720x480` 标记；之后用户再调整尺寸不再覆盖。目的：200% DPI 下省掉约 0.5 MP 的 GL/egui 缓冲（125% 实测 900×600→720×480 约 −1.6 MB；192 DPI 按实测 5.3 MB/MP 估，1763×1069→1440×960 约 −2.7 MB）。 |
 | **P26** | 歌曲识别仅使用 AHA Music 的免登录 quick 接口：上传原始音频字节到 `POST https://aha-music.com/identify`，multipart 字段 `sample` + 恰好 8 个空格的 `marker`；返回 `data.title` 与全部 `data.artists[*].name`（逗号连接）。成功后通过 P23 的同一 `UpdateTrackTags` 握手写回标题/艺术家，**不改文件名**。同一时刻最多一个识别任务；缺失文件、空文件、超过 99 MiB、无匹配、限流或服务错误只提示，不破坏原标签。识别在短期工作线程执行，UI 不阻塞；不实现需要登录 + Turnstile 的 full-scan，也不静默重试。上传前提示 `正在识别：<文件名>`，让用户知道音频会发送到 AHA Music |
@@ -98,7 +98,7 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | **T1** | 4 个 crate：`music-core` / `music-codec` / `music-platform` / `music-app`；根为 virtual workspace，版本集中在 `[workspace.dependencies]` |
 | **T2** | UI：`eframe 0.37` + `glow`；表格虚拟化用 `egui_extras::TableBuilder`（若探查否决则 `ScrollArea::show_rows`）；`accesskit` 开启 |
 | **T3** | 解码：`symphonia 0.6.1`，`default-features = false, features = ["mp3","wav","pcm","id3v2","id3v1"]`；仅用于播放，不用于建库 |
-| **T4** | 元数据：MP3 用 `id3 1.17`（失败隔离好，`NoTag` 与损坏可区分）；WAV 用自带的 RIFF 读取器（`fmt `/`data` 算时长，`LIST/INFO` 的 INAM/IART/IPRD 作标签）；WMA 用 ASF 头（play duration − preroll、Content Description / WM/AlbumTitle）；标签缺失回退文件名 |
+| **T4** | 元数据：MP3 用 `id3 1.17`（失败隔离好，`NoTag` 与损坏可区分）；WAV 用自带的 RIFF 读取器（`fmt `/`data` 算时长，`LIST/INFO` 的 INAM/IART/IPRD 作标签；若同一文件还带内嵌 `id3 ` 块，则按字段优先采用其 TIT2/TPE1/TALB，ID3 字段只有 `?` 占位时保留 INFO 的真实值）；WMA 用 ASF 头（play duration − preroll、Content Description / WM/AlbumTitle）；标签缺失回退文件名 |
 | **T5** | 输出：WASAPI 共享模式，`AUTOCONVERTPCM \| SRC_DEFAULT_QUALITY \| EVENTCALLBACK`；源格式固定 44.1k/2ch/f32；`IAudioClient::Initialize(SHARED, …, 0 periodicity)` |
 | **T6** | 缓冲：`crossbeam_channel::bounded(10)`，每块 2048 帧（约 46 ms，合计约 460 ms）；解码端 `send_timeout(50ms)` 轮询取消 |
 | **T7** | 线程：UI / 扫描 / 播放（含解码）/ 输出（sink 内部）/ 持久化，共 5 条常驻线程；识别时按需启动 1 条短期工作线程（T27）。关停协议见 `architecture.md` §7 |
@@ -192,6 +192,6 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | JSON 写坏 | ReplaceFileW 备份 + `.bak` 回退 + 坏文件归档（保留 3 个） |
 | 双进程写库 | `Local\` 互斥体 + `instance.json` 激活 |
 | WMA 依赖系统 Media Foundation（Windows N 版需媒体功能包） | 缺失时 `WmaSource` 返回不支持格式，MP3/WAV 不受影响；不打包第三方解码器 |
-| 旧标签编码不统一（GBK） | 统一策略在 `music-codec/src/text.rs`：UTF-8 优先；无效则严格 GB18030，要求存在连续多字节序列（避免把西文重音字母误判为 GBK），GB2312 里的假名/西里尔/拼音字母同样接受；否则 lossy 兜底。MP3 ID3 声明 Latin-1 实为 GBK 的值按字节还原后走同一判定（西文重音标题不动）；WAV `LIST/INFO` 直接按原始字节解码，不再先 lossy。全是 `U+FFFD` 的值按缺失处理，回退文件名。旧库启动重扫会刷新文本 |
+| 旧标签编码不统一（GBK） | 统一策略在 `music-codec/src/text.rs`：UTF-8 优先；无效则严格 GB18030，要求存在连续多字节序列（避免把西文重音字母误判为 GBK），GB2312 里的假名/西里尔/拼音字母同样接受；否则 lossy 兜底。MP3 ID3 声明 Latin-1 实为 GBK 的值按字节还原后走同一判定（西文重音标题不动）；WAV `LIST/INFO` 直接按原始字节解码，不再先 lossy；同一 WAV 的内嵌 `id3 ` 块按帧声明编码解码，按字段优先于 INFO，但 ID3 只有 `?` 占位时保留 INFO 的真实值。全是 `U+FFFD` 的值按缺失处理，回退文件名。旧库启动重扫会刷新文本 |
 | 删除时文件被占用/只读 | 当前曲目先关闭解码器；仍失败则保留曲库行并提示系统错误，队列可能已移除，用户可重试或手动处理 |
 | 覆盖率被 `#[cfg(test)]` 刷分 | 测试代码移出 `src`；`--ignore-filename-regex` 只排 `tests/` 与生成代码 |

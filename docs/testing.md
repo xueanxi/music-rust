@@ -85,8 +85,9 @@ E1 断言 `row_count == 13`，逐行比对 title/artist/problem；时长由 code
 - 设备丢失：`device_invalidated_pauses_and_keeps_position`。
 - 差集：`scan_failure_does_not_mark_missing`、`removed_folder_messages_are_dropped`。
 - 只读：`remove_folder_leaves_disk_untouched`（sha256 清单前后比对）。
-- 标签写入（`music-codec/tests/tag_write.rs`）：MP3 往返保留专辑且音频仍可解码、无标签文件新建标签、空艺术家移除帧；WAV 往返保留 `IPRD` 与 `data` 块、无标签文件新建 `LIST/INFO`；WMA 往返新增/替换 Content Description、保留版权等字段，且包头之后的数据逐字节一致；超长标题（超过 ASF `u16` 长度上限）返回 `TextTooLong` 且文件字节不变。坏 ID3（长度覆盖整文件）、坏 WAV、坏 WMA 一律 `Corrupt`，并用字节比对断言原文件未被修改。
+- 标签写入（`music-codec/tests/tag_write.rs`）：MP3 往返保留专辑且音频仍可解码、无标签文件新建标签、空艺术家移除帧；WAV 往返保留 `IPRD` 与 `data` 块、无标签文件新建 `LIST/INFO`；WAV 同时含 `LIST/INFO` 占位 `????` 与内嵌 `id3 ` 块时，编辑后两者同步为新标题且 ID3 其他帧保留；WMA 往返新增/替换 Content Description、保留版权等字段，且包头之后的数据逐字节一致；超长标题（超过 ASF `u16` 长度上限）返回 `TextTooLong` 且文件字节不变。坏 ID3（长度覆盖整文件）、坏 WAV、坏 WMA 一律 `Corrupt`，并用字节比对断言原文件未被修改。
 - 写入后仍可播放：`music-app/tests/tag_write_media.rs` 用 Media Foundation 打开重写后的 WMA，断言采样率与首块音频。
+- WAV 双标签来源（`music-codec/tests/wav.rs`）：仅有 `LIST/INFO` 时照常读取；同时存在内嵌 ID3 时优先 ID3；ID3 字段全是 `?` 占位时保留 INFO 的真实值。
 - 播放握手：`update_tags_closes_the_current_decoder_and_keeps_the_queue`、`update_tags_for_a_non_current_track_does_not_touch_the_decoder`；后端 `tag_ack_writes_the_file_then_updates_library_and_persists`、`failed_tag_write_keeps_the_row_and_reports_the_error`。
 
 ## 5. UI 测试（egui_kittest）

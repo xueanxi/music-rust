@@ -5,9 +5,10 @@
 //! * MP3 — ID3v2.4 through the `id3` crate. Existing frames (album, cover art,
 //!   …) are read first and written back, so only title/artist change. ID3v1 is
 //!   removed because it cannot represent the new values faithfully.
-//! * WAV — the `LIST/INFO` chunk is rebuilt (`INAM`/`IART`), every other chunk
-//!   (including other `INFO` fields) is copied verbatim while the RIFF size is
-//!   patched.
+//! * WAV — the `LIST/INFO` chunk is rebuilt (`INAM`/`IART`), and an embedded
+//!   `id3 ` chunk, when present, is rewritten so it cannot override the new
+//!   values. Every other chunk (including other `INFO` fields) is copied
+//!   verbatim while the RIFF size is patched.
 //! * WMA — the ASF `Content Description Object` is rebuilt, the header count and
 //!   the File Properties *file size* field are updated, and the packet data is
 //!   copied byte-for-byte.
@@ -94,13 +95,18 @@ fn write_mp3(path: &Path, tags: &TrackTags) -> Result<(), TagWriteError> {
             _ => return Err(id3_error(error)),
         },
     };
+    apply_id3_tags(&mut tag, tags);
+    id3::v1v2::write_to_path(path, &tag, Version::Id3v24).map_err(id3_error)
+}
+
+/// Set the two editable fields without disturbing any other ID3 frame.
+fn apply_id3_tags(tag: &mut Tag, tags: &TrackTags) {
     tag.set_title(tags.title.clone());
     if tags.artist.is_empty() {
         tag.remove_artist();
     } else {
         tag.set_artist(tags.artist.clone());
     }
-    id3::v1v2::write_to_path(path, &tag, Version::Id3v24).map_err(id3_error)
 }
 
 /// Reject a declared ID3v2 size that reaches or passes EOF.
@@ -158,6 +164,20 @@ fn write_wav(path: &Path, tags: &TrackTags) -> Result<(), TagWriteError> {
         return Err(TagWriteError::Corrupt("不是 RIFF/WAVE 文件".to_owned()));
     }
 
+    // A WAV can carry a proper ID3 chunk next to LIST/INFO. It must be updated
+    // in the same write: otherwise the reader (which prefers ID3) would keep
+    // showing the old title after a successful edit.
+    let embedded_id3 = Tag::read_from_path(path)
+        .ok()
+        .map(|mut tag| {
+            apply_id3_tags(&mut tag, tags);
+            let mut bytes = Vec::new();
+            tag.write_to(&mut bytes, Version::Id3v24)
+                .map_err(id3_error)?;
+            Ok::<Vec<u8>, TagWriteError>(bytes)
+        })
+        .transpose()?;
+
     replace_with_temp(path, |writer| {
         writer.write_all(b"RIFF")?;
         writer.write_all(&0u32.to_le_bytes())?;
@@ -190,6 +210,12 @@ fn write_wav(path: &Path, tags: &TrackTags) -> Result<(), TagWriteError> {
                 input.seek(SeekFrom::Start(body))?;
                 input.read_exact(&mut info)?;
                 kept_info.extend_from_slice(&info_subchunks_without_title(&info[4..])?);
+            } else if id.eq_ignore_ascii_case(b"id3 ") && embedded_id3.is_some() {
+                write_chunk(
+                    writer,
+                    b"id3 ",
+                    embedded_id3.as_deref().expect("checked embedded id3"),
+                )?;
             } else {
                 writer.write_all(&chunk)?;
                 input.seek(SeekFrom::Start(body))?;

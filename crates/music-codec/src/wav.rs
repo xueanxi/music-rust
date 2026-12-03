@@ -1,20 +1,23 @@
 //! WAV (`SourceFactory` + metadata) built on the shared symphonia source.
 //!
 //! Decoding (PCM 8/16/24/32-bit, float, WAVE_FORMAT_EXTENSIBLE) is symphonia's job; this module
-//! adds the file-extension gate and a small RIFF reader for duration and `LIST/INFO` tags.
-//! Duration comes from the `data` chunk size and `fmt ` byte rate, which is exact for PCM and
-//! available without decoding the file.
+//! adds the file-extension gate and a small RIFF reader for duration and tags. Duration comes
+//! from the `data` chunk size and `fmt ` byte rate, which is exact for PCM and available without
+//! decoding the file. Tags may live in `LIST/INFO`, an embedded `id3 ` chunk, or both.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::Duration;
 
+use id3::{Tag, TagLike};
+
 use music_core::error::{DecodeError, MetaError};
 use music_core::model::TrackMeta;
 use music_core::ports::{AudioSource, MetadataReader, SourceFactory};
 
 use crate::symphonia_source::SymphoniaSource;
+use crate::tags::{first_artist, tag_text};
 
 /// `SourceFactory` for WAV files.
 #[derive(Clone, Copy, Debug, Default)]
@@ -47,7 +50,7 @@ impl SourceFactory for WavFactory {
 /// One open WAV stream, decoded to interleaved `f32`.
 pub type WavSource = SymphoniaSource;
 
-/// Reads WAV duration and `LIST/INFO` tags for the scanner.
+/// Reads WAV duration plus `LIST/INFO` and embedded-ID3 tags for the scanner.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WavReader;
 
@@ -63,7 +66,16 @@ impl MetadataReader for WavReader {
     }
 
     fn read(&self, path: &Path) -> Result<TrackMeta, MetaError> {
-        let info = parse(path)?;
+        let mut info = parse(path)?;
+        // A WAV may carry both `LIST/INFO` and a proper ID3 chunk. ExactAudioCopy,
+        // for one, writes `????` into INFO and the real Unicode text into `id3 `.
+        // `Tag::read_from_path` understands the WAV chunk layout; prefer its
+        // fields, falling back per field when the ID3 tag omits one.
+        if let Ok(tag) = Tag::read_from_path(path) {
+            prefer_tag(&mut info.title, tag_text(tag.title()));
+            prefer_tag(&mut info.artist, first_artist(&tag));
+            prefer_tag(&mut info.album, tag_text(tag.album()));
+        }
         let has_tags = info.title.is_some() || info.artist.is_some() || info.album.is_some();
         if !has_tags {
             return Err(MetaError::NoTag);
@@ -205,4 +217,16 @@ fn decode_text(raw: &[u8]) -> Option<String> {
     let text = crate::text::decode(raw)?;
     let trimmed = text.trim_matches(|c: char| c == '\0' || c.is_whitespace());
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+/// Replace a LIST/INFO field with the ID3 one unless ID3 only carries the
+/// `????` placeholder some rippers write when they cannot encode the text.
+fn prefer_tag(current: &mut Option<String>, candidate: Option<String>) {
+    let Some(candidate) = candidate else {
+        return;
+    };
+    let placeholder = candidate.chars().all(|ch| ch == '?' || ch.is_whitespace());
+    if !placeholder || current.is_none() {
+        *current = Some(candidate);
+    }
 }

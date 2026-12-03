@@ -8,6 +8,8 @@ use music_codec::{AudioTags, WavFactory, WavReader};
 use music_core::error::{DecodeError, MetaError};
 use music_core::ports::{AudioSource, MetadataReader, SourceFactory};
 
+use id3::{Tag, TagLike, Version};
+
 #[derive(Clone, Copy)]
 struct Spec {
     rate: u32,
@@ -72,6 +74,13 @@ fn wav_bytes(spec: Spec, tags: &[(&str, &str)]) -> Vec<u8> {
 }
 
 fn wav_bytes_with_list(spec: Spec, info: Option<&[u8]>) -> Vec<u8> {
+    wav_bytes_with_list_and_id3(spec, info, None)
+}
+
+/// Some taggers (ExactAudioCopy among them) write a standards-compliant
+/// `id3 ` chunk with Unicode frames while leaving `LIST/INFO` full of `?`
+/// placeholders. The real file that exposed this is exactly that shape.
+fn wav_bytes_with_list_and_id3(spec: Spec, info: Option<&[u8]>, id3: Option<&[u8]>) -> Vec<u8> {
     let frames = (spec.rate as f32 * spec.seconds) as usize;
     let block = spec.channels * spec.bits / 8;
     let mut fmt = Vec::new();
@@ -110,6 +119,9 @@ fn wav_bytes_with_list(spec: Spec, info: Option<&[u8]>) -> Vec<u8> {
         chunk(&mut body, b"LIST", info);
     }
     chunk(&mut body, b"data", &data);
+    if let Some(id3) = id3 {
+        chunk(&mut body, b"id3 ", id3);
+    }
 
     let mut out = Vec::new();
     out.extend_from_slice(b"RIFF");
@@ -271,6 +283,58 @@ fn reader_decodes_gbk_list_info_titles() {
     let meta = WavReader.read(&path).expect("tags");
     assert_eq!(meta.title.as_deref(), Some("倒数"));
     assert_eq!(meta.artist.as_deref(), Some("G.E.M.邓紫棋"));
+}
+
+fn id3_tag(title: &str, artist: &str, album: &str) -> Vec<u8> {
+    let mut tag = Tag::new();
+    tag.set_title(title);
+    tag.set_artist(artist);
+    tag.set_album(album);
+    let mut bytes = Vec::new();
+    tag.write_to(&mut bytes, Version::Id3v24)
+        .expect("encode id3");
+    bytes
+}
+
+#[test]
+fn embedded_id3_wins_over_placeholder_list_info() {
+    let dir = tempfile::tempdir().unwrap();
+    let info = info_chunk(&[("INAM", "????"), ("IART", "???"), ("IPRD", "????? Disc1")]);
+    let id3 = id3_tag("分手快乐", "梁静茹", "恋爱的力量 Disc1");
+    let bytes = wav_bytes_with_list_and_id3(Spec::pcm16(44_100, 2), Some(&info), Some(&id3));
+    let path = write(&dir, "eac.wav", &bytes);
+
+    let meta = WavReader.read(&path).expect("tags");
+    assert_eq!(meta.title.as_deref(), Some("分手快乐"));
+    assert_eq!(meta.artist.as_deref(), Some("梁静茹"));
+    assert_eq!(meta.album.as_deref(), Some("恋爱的力量 Disc1"));
+}
+
+#[test]
+fn list_info_is_still_used_when_no_embedded_id3_exists() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(
+        &dir,
+        "list-only.wav",
+        &wav_bytes(Spec::pcm16(44_100, 2), &[("INAM", "Wav Title")]),
+    );
+
+    let meta = WavReader.read(&path).expect("tags");
+    assert_eq!(meta.title.as_deref(), Some("Wav Title"));
+}
+
+#[test]
+fn real_list_info_survives_placeholder_id3() {
+    let dir = tempfile::tempdir().unwrap();
+    let info = info_chunk(&[("INAM", "真实标题"), ("IART", "真实艺术家")]);
+    let id3 = id3_tag("????", "???", "????? Disc1");
+    let bytes = wav_bytes_with_list_and_id3(Spec::pcm16(44_100, 2), Some(&info), Some(&id3));
+    let path = write(&dir, "placeholder-id3.wav", &bytes);
+
+    let meta = WavReader.read(&path).expect("tags");
+    assert_eq!(meta.title.as_deref(), Some("真实标题"));
+    assert_eq!(meta.artist.as_deref(), Some("真实艺术家"));
+    assert_eq!(meta.album.as_deref(), Some("????? Disc1"));
 }
 
 #[test]

@@ -10,6 +10,8 @@ use music_core::model::TrackTags;
 use music_core::ports::{MetadataReader, SourceFactory, TagWriter};
 use sha2::{Digest, Sha256};
 
+use id3::{Tag, TagLike, Version};
+
 fn tags(title: &str, artist: &str) -> TrackTags {
     TrackTags {
         title: title.to_owned(),
@@ -141,6 +143,10 @@ fn info_body(fields: &[(&[u8; 4], &str)]) -> Vec<u8> {
 }
 
 fn wav_bytes(info: Option<&[u8]>) -> Vec<u8> {
+    wav_bytes_with_id3(info, None)
+}
+
+fn wav_bytes_with_id3(info: Option<&[u8]>, id3: Option<&[u8]>) -> Vec<u8> {
     let mut fmt = Vec::new();
     push_u16(&mut fmt, 1); // PCM
     push_u16(&mut fmt, 1); // mono
@@ -158,9 +164,23 @@ fn wav_bytes(info: Option<&[u8]>) -> Vec<u8> {
     if let Some(info) = info {
         riff_chunk(&mut out, b"LIST", info);
     }
+    if let Some(id3) = id3 {
+        riff_chunk(&mut out, b"id3 ", id3);
+    }
     let size = (out.len() - 8) as u32;
     out[4..8].copy_from_slice(&size.to_le_bytes());
     out
+}
+
+fn id3_tag(title: &str, artist: &str, album: &str) -> Vec<u8> {
+    let mut tag = Tag::new();
+    tag.set_title(title);
+    tag.set_artist(artist);
+    tag.set_album(album);
+    let mut bytes = Vec::new();
+    tag.write_to(&mut bytes, Version::Id3v24)
+        .expect("encode id3");
+    bytes
 }
 
 fn wav_data(bytes: &[u8]) -> &[u8] {
@@ -246,6 +266,48 @@ fn wav_empty_artist_removes_iart() {
     let meta = WavReader.read(&path).expect("read back");
     assert_eq!(meta.title.as_deref(), Some("新标题"));
     assert_eq!(meta.artist, None);
+}
+
+#[test]
+fn wav_edit_updates_embedded_id3_so_it_cannot_override_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("eac.wav");
+    let info = info_body(&[
+        (b"INAM", "????"),
+        (b"IART", "???"),
+        (b"IPRD", "????? Disc1"),
+    ]);
+    let id3 = id3_tag("分手快乐", "梁静茹", "恋爱的力量 Disc1");
+    let before = wav_bytes_with_id3(Some(&info), Some(&id3));
+    let audio_before = wav_data(&before).to_vec();
+    std::fs::write(&path, &before).unwrap();
+    let duration_before = WavReader.duration(&path);
+
+    let initial = WavReader.read(&path).expect("embedded id3 tags");
+    assert_eq!(initial.title.as_deref(), Some("分手快乐"));
+    assert_eq!(initial.artist.as_deref(), Some("梁静茹"));
+
+    AudioTagWriter
+        .write(&path, &tags("新标题", "新艺术家"))
+        .expect("write wav tags");
+
+    let after = std::fs::read(&path).unwrap();
+    assert_eq!(
+        wav_data(&after),
+        audio_before,
+        "data chunk must be untouched"
+    );
+    assert_eq!(WavReader.duration(&path), duration_before);
+
+    let meta = WavReader.read(&path).expect("read back");
+    assert_eq!(meta.title.as_deref(), Some("新标题"));
+    assert_eq!(meta.artist.as_deref(), Some("新艺术家"));
+    assert_eq!(meta.album.as_deref(), Some("恋爱的力量 Disc1"));
+
+    let embedded = Tag::read_from_path(&path).expect("embedded id3 still parses");
+    assert_eq!(embedded.title(), Some("新标题"));
+    assert_eq!(embedded.artist(), Some("新艺术家"));
+    assert_eq!(embedded.album(), Some("恋爱的力量 Disc1"));
 }
 
 #[test]
