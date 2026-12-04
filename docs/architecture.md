@@ -10,7 +10,7 @@
 ```
 music-core        纯逻辑，无 OS、无 UI
 music-codec       symphonia 解码（MP3/WAV）+ ASF 元数据（WMA）+ id3 / RIFF INFO / WAV 内嵌 ID3 / ASF 标签读写
-music-platform    WASAPI、Media Foundation（WMA）、Win32 窗口/单实例/字体/文件对话框
+music-platform    WASAPI、Media Foundation（WMA）、Win32 窗口/单实例/字体/文件对话框/资源管理器定位
 music-app         egui 界面 + 装配 + 线程驱动（bin: music-rust）
 ```
 
@@ -656,6 +656,8 @@ RPC_E_CHANGED_MODE`（T09 实测）。因此 `playback_thread::spawn` 接收的�
 - 深色标题栏：`DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE=20, &1, 4)`；`WM_SETTINGCHANGE` 时重设。
 - 图标：`include_bytes!` 的 32×32 ICO。
 - `AppUserModelID`：`SetCurrentProcessExplicitAppUserModelID("music-rust")`，保证任务栏分组独立。
+- 窗口标题：`迷你音乐`（`music_app::APP_NAME`）；标题栏/任务栏/Alt-Tab 都读它。`music-rust` 只保留为项目与系统身份（exe、数据目录、互斥体、AppUserModelID，见 P27）。
+- 定位文件：`reveal_in_explorer` 走 `ILCreateFromPathW` → `SHOpenFolderAndSelectItems` → `ILFree`；COM 用 `com::ComApartment` 初始化（与文件夹选择器共用同一守卫），不拼命令行、不 spawn `explorer.exe`。
 - DPI 感知必须早于枚举：`main` 第一件事是 `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)`。winit 只在 `EventLoop::new`（即 `eframe::run_native` 内部）才设置感知，晚于 `restore_rect`；不感知时 `EnumDisplayMonitors`/`GetDpiForMonitor` 把每台显示器都报成 96 DPI 并返回虚拟化坐标（本机 1000×700@120 曾被还原成 800×560，2026-12-01 实测）。
 - 单位换算式：物理矩形 + 目标显示器 DPI → 逻辑 pt 用 `rect_to_points`（`restore_rect` 已按目标 DPI 缩放矩形）；`with_min_inner_size` 用 720×480 **逻辑 pt**，物理最小值由 `min_window_size(dpi)` 给出。
 - 几何采样：**每帧** `GetWindowPlacement` + `GetDpiForWindow`（最大化/最小化时取 `rcNormalPosition`，空矩形丢弃），把 x/y/w/h/dpi/maximized 变化去抖 2 s 推给 backend，退出前强制推一次。只在启动时读一次会让跨屏拖拽的位置、尺寸、DPI 全部丢失，下次启动回到旧屏幕旧尺寸。

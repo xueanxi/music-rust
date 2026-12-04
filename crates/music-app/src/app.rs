@@ -167,9 +167,10 @@ impl UiState {
     }
 }
 
-/// Actions that are not [`Command`]s: opening the OS folder picker and
-/// toggling a favourite. `Command` is frozen (§5) and has no variant for
-/// either, so T08 drains these from [`App::take_requests`] instead.
+/// Actions that are not [`Command`]s: opening the OS folder picker, revealing
+/// a file in Explorer and toggling a favourite. `Command` is frozen (§5) and
+/// has no variant for them, so T08 drains these from [`App::take_requests`]
+/// instead.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UiRequest {
     AddFolder,
@@ -177,6 +178,10 @@ pub enum UiRequest {
     /// Upload this track to the song-identification service.
     IdentifySong {
         id: TrackId,
+        path: String,
+    },
+    /// Open the file's folder in Explorer and select the file there.
+    RevealTrack {
         path: String,
     },
 }
@@ -270,6 +275,12 @@ impl App {
                 self.show_toast(format!("识别失败：{error}"), now);
             }
         }
+    }
+
+    /// Report that the shell could not reveal a file (host-side call).
+    pub fn reveal_failed(&mut self, path: &str, now: f64) {
+        let name = name_of(path).unwrap_or_else(|| path.to_owned());
+        self.show_toast(format!("无法打开文件夹：{name}"), now);
     }
 
     /// Frame entry point. Pure UI: no eframe, no OS handles.
@@ -784,7 +795,8 @@ fn apply_table_action(
         | TableAction::ToggleFavorite(index)
         | TableAction::Delete(index)
         | TableAction::Edit(index)
-        | TableAction::Identify(index) => index,
+        | TableAction::Identify(index)
+        | TableAction::Reveal(index) => index,
     }) else {
         return;
     };
@@ -833,6 +845,16 @@ fn apply_table_action(
                 path: row.path.to_owned(),
             });
         }
+        TableAction::Reveal(_) => {
+            state.selected = Some(row.id.clone());
+            if row.missing {
+                state.toast = Some(Toast::new(format!("该文件已缺失：{}", file_name(row)), now));
+                return;
+            }
+            requests.push(UiRequest::RevealTrack {
+                path: row.path.to_owned(),
+            });
+        }
         TableAction::Activate(index) => {
             if row.missing {
                 state.toast = Some(Toast::new(format!("该文件已缺失：{}", file_name(row)), now));
@@ -853,11 +875,14 @@ fn apply_table_action(
     }
 }
 
-fn file_name(row: &Row<'_>) -> String {
-    Path::new(row.path)
+fn name_of(path: &str) -> Option<String> {
+    Path::new(path)
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| row.title.to_owned())
+}
+
+fn file_name(row: &Row<'_>) -> String {
+    name_of(row.path).unwrap_or_else(|| row.title.to_owned())
 }
 
 fn track_file_name(track: &Track) -> String {

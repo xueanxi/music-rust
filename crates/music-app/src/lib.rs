@@ -8,6 +8,14 @@
 #![allow(unused_crate_dependencies)]
 #![deny(unsafe_code)]
 
+/// Name shown to the user (window title, taskbar, Alt-Tab).
+///
+/// `music-rust` is only the project name: the repository, the crate and the
+/// `music-rust.exe` binary keep it, as do the data directory, the log file,
+/// the single-instance mutex and the AppUserModelID. Renaming those would
+/// orphan existing `library.json` / `state.json` and split the taskbar group.
+pub const APP_NAME: &str = "迷你音乐";
+
 pub mod app;
 pub mod backend;
 pub mod config;

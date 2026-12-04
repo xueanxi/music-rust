@@ -9,8 +9,8 @@ use eframe::CreationContext;
 use music_core::AtomicWriter;
 use music_core::{Command, TrackId, WindowState};
 use music_platform::{
-    clear_instance, pick_folders, process_window_rect, set_app_user_model_id, InstanceInfo,
-    SingleInstance, Win32Writer,
+    clear_instance, pick_folders, process_window_rect, reveal_in_explorer, set_app_user_model_id,
+    InstanceInfo, SingleInstance, Win32Writer,
 };
 use tracing::{error, info, warn};
 
@@ -233,6 +233,11 @@ impl Host {
                 }
                 UiRequest::IdentifySong { id, path } => {
                     self.start_identification(id, path, now);
+                }
+                UiRequest::RevealTrack { path } => {
+                    if !reveal_in_explorer(Path::new(&path)) {
+                        self.app.reveal_failed(&path, now);
+                    }
                 }
             }
         }
@@ -584,7 +589,7 @@ pub fn run(config: AppConfig) -> eframe::Result {
             music_platform::MIN_WINDOW_POINTS_W as f32,
             music_platform::MIN_WINDOW_POINTS_H as f32,
         ))
-        .with_title("music-rust")
+        .with_title(crate::APP_NAME)
         .with_visible(true);
     if state.maximized && config.window_pos.is_none() {
         viewport = viewport.with_maximized(true);
@@ -605,7 +610,7 @@ pub fn run(config: AppConfig) -> eframe::Result {
         warn!("running read-only: no data directory is writable");
     }
     eframe::run_native(
-        "music-rust",
+        crate::APP_NAME,
         options,
         Box::new(move |cc| {
             host.install(cc);

@@ -2,17 +2,20 @@
 //! monitor enumeration and single-instance coordination.
 //!
 //! Everything FFI lives here so `music-app` never writes `unsafe` Win32 code.
-//! No function creates or shows a window.
+//! No function creates or shows a window of our own; [`reveal_in_explorer`]
+//! only asks the shell to show an Explorer window.
 
 #![allow(unused_crate_dependencies)]
 #![allow(unsafe_code)]
 
 pub mod audio;
+mod com;
 pub mod dialog;
 pub mod font;
 pub mod fs_atomic;
 pub mod http;
 pub mod monitor;
+pub mod shell;
 pub mod single_instance;
 pub mod window;
 
@@ -26,6 +29,7 @@ pub use font::{load_from as load_system_cjk_from, load_system_cjk, SystemFont, S
 pub use fs_atomic::{FailPolicy, Win32Writer};
 pub use http::{HttpClient, HttpError, HttpResponse};
 pub use monitor::{Monitor, MonitorList, Rect};
+pub use shell::reveal_in_explorer;
 pub use single_instance::{
     acquire, activate, activate_event_name, activate_raw, bring_to_front, bring_to_front_raw,
     clear_instance, mutex_name, read_instance, request_close_raw, signal_activate,

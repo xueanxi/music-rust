@@ -9,16 +9,14 @@ use std::path::PathBuf;
 
 use tracing::{debug, warn};
 use windows::core::Result;
-use windows::Win32::Foundation::{ERROR_CANCELLED, HWND, RPC_E_CHANGED_MODE, S_FALSE, S_OK};
-use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
-    COINIT_APARTMENTTHREADED,
-};
+use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::Shell::{
     FileOpenDialog, IFileOpenDialog, IShellItem, FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM,
     FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
 };
 
+use crate::com::ComApartment;
 use crate::util::win32_code;
 
 /// Show the folder picker. `parent` owns the dialog when given.
@@ -70,34 +68,4 @@ fn pick_folders_inner(parent: Option<HWND>) -> Result<Vec<PathBuf>> {
         }
     }
     Ok(paths)
-}
-
-/// Balanced `CoInitializeEx`/`CoUninitialize` for one picker call.
-struct ComApartment {
-    owned: bool,
-}
-
-impl ComApartment {
-    fn init() -> Option<Self> {
-        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        if hr == S_OK || hr == S_FALSE {
-            return Some(Self { owned: true });
-        }
-        if hr == RPC_E_CHANGED_MODE {
-            // COM is already initialized in another mode; the shell dialog can
-            // still run, but this call must not uninitialize the apartment.
-            debug!("COM already initialized in a different apartment");
-            return Some(Self { owned: false });
-        }
-        warn!(hresult = ?hr, "CoInitializeEx failed; folder picker disabled");
-        None
-    }
-}
-
-impl Drop for ComApartment {
-    fn drop(&mut self) {
-        if self.owned {
-            unsafe { CoUninitialize() };
-        }
-    }
 }

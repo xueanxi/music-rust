@@ -12,6 +12,8 @@ music-app/src/persist_thread.rs
 music-platform/src/window.rs
 music-platform/src/single_instance.rs
 music-platform/src/dialog.rs
+# Shell reveal opens a visible Explorer window; MC-13 covers it by hand.
+music-platform/src/shell.rs
 music-platform/src/font.rs
 music-platform/src/http.rs
 music-platform/src/audio/wasapi.rs

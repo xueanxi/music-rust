@@ -92,6 +92,8 @@ pub enum TableAction {
     Edit(usize),
     /// Identify the row's audio and replace its title/artist tags.
     Identify(usize),
+    /// Right-click: open the file's folder and select the file in Explorer.
+    Reveal(usize),
 }
 
 #[derive(Default)]
@@ -349,6 +351,10 @@ pub fn show(
                     }
                     if action.is_none() && ui.button("识别歌曲").clicked() {
                         action = Some(TableAction::Identify(index));
+                        ui.close();
+                    }
+                    if action.is_none() && ui.button("定位音乐文件").clicked() {
+                        action = Some(TableAction::Reveal(index));
                         ui.close();
                     }
                 });
