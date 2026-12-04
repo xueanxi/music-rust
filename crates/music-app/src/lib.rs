@@ -23,6 +23,7 @@ pub mod host;
 pub mod perf;
 pub mod persist_thread;
 pub mod playback_thread;
+pub mod reveal;
 pub mod scan_bridge;
 pub mod song_id;
 pub mod transport_real;

@@ -91,7 +91,7 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | **P25** | 默认窗口 **720×480**（与最小尺寸相同）。新建 profile 直接按此开窗；已有 `state.json` 在首次运行本版本时，按保存的 DPI 把窗口缩到 720×480 逻辑点，并在数据目录写一次 `.window-720x480` 标记；之后用户再调整尺寸不再覆盖。目的：200% DPI 下省掉约 0.5 MP 的 GL/egui 缓冲（125% 实测 900×600→720×480 约 −1.6 MB；192 DPI 按实测 5.3 MB/MP 估，1763×1069→1440×960 约 −2.7 MB）。 |
 | **P26** | 歌曲识别仅使用 AHA Music 的免登录 quick 接口：上传原始音频字节到 `POST https://aha-music.com/identify`，multipart 字段 `sample` + 恰好 8 个空格的 `marker`；返回 `data.title` 与全部 `data.artists[*].name`（逗号连接）。成功后通过 P23 的同一 `UpdateTrackTags` 握手写回标题/艺术家，**不改文件名**。同一时刻最多一个识别任务；缺失文件、空文件、超过 99 MiB、无匹配、限流或服务错误只提示，不破坏原标签。识别在短期工作线程执行，UI 不阻塞；不实现需要登录 + Turnstile 的 full-scan，也不静默重试。上传前提示 `正在识别：<文件名>`，让用户知道音频会发送到 AHA Music |
 | **P27** | 应用显示名「迷你音乐」：窗口标题（标题栏 / 任务栏 / Alt-Tab）用中文名，代码里由 `music_app::APP_NAME` 单点定义。`music-rust` 只是项目名，继续用于仓库、crate、`music-rust.exe`、数据目录 `%LOCALAPPDATA%\music-rust\data`、日志 `music-rust.log`、单实例互斥体与 `AppUserModelID`——这些是磁盘/系统身份，改名会丢旧 `library.json`/`state.json` 并拆散任务栏分组 |
-| **P28** | 右键「定位音乐文件」：`ILCreateFromPathW` → `SHOpenFolderAndSelectItems` → `ILFree`，打开父文件夹并选中该文件；不 spawn `explorer.exe`、不拼命令行，路径含空格或 shell 字符也不需要转义。缺失行只提示 `该文件已缺失：<文件名>`，不打开文件夹；shell 拒绝时提示 `无法打开文件夹：<文件名>` 并记日志。调用在 UI 线程同步执行（与文件夹选择器一致），不注册文件关联（P9） |
+| **P28** | 右键「定位音乐文件」：`ILCreateFromPathW` → `SHOpenFolderAndSelectItems` → `ILFree`，打开父文件夹并选中该文件；不 spawn `explorer.exe`、不拼命令行，路径含空格或 shell 字符也不需要转义。缺失行只提示 `该文件已缺失：<文件名>`，不打开文件夹；shell 拒绝时提示 `无法打开文件夹：<文件名>` 并记日志。**不在 UI 线程同步执行**：由 `music-app::reveal::Revealer` 投递到专用短生命周期工作线程（线程内 `CoInitializeEx(STA)`），UI 只轮询结果；`SHOpenFolderAndSelectItems` 在冷启动的资源管理器或慢盘上可阻塞数秒，同步调用会冻结整帧（右键菜单不消失、`WM_CLOSE` 不处理，见 MC-13）。同一时刻最多一个请求在途，重复点击丢弃。不注册文件关联（P9） |
 
 ## 3. 技术决策
 

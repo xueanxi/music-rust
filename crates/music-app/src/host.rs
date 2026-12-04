@@ -9,8 +9,8 @@ use eframe::CreationContext;
 use music_core::AtomicWriter;
 use music_core::{Command, TrackId, WindowState};
 use music_platform::{
-    clear_instance, pick_folders, process_window_rect, reveal_in_explorer, set_app_user_model_id,
-    InstanceInfo, SingleInstance, Win32Writer,
+    clear_instance, pick_folders, process_window_rect, set_app_user_model_id, InstanceInfo,
+    SingleInstance, Win32Writer,
 };
 use tracing::{error, info, warn};
 
@@ -18,6 +18,7 @@ use crate::app::{App, UiRequest};
 use crate::backend::HostRequest;
 use crate::config::AppConfig;
 use crate::playback_thread::PlaybackHandle;
+use crate::reveal::Revealer;
 use crate::song_id::AhaClient;
 use crate::wiring::{Built, E2E_INTERVAL};
 
@@ -50,6 +51,7 @@ pub struct Host {
     window_ready: bool,
     hwnd: usize,
     identification: Option<PendingIdentification>,
+    reveal: Revealer,
     // --- MUSIC_PERF=1 only (docs/testing.md §8) ---
     perf: crate::perf::Perf,
 }
@@ -76,6 +78,7 @@ impl Host {
             window_ready: false,
             hwnd: 0,
             identification: None,
+            reveal: Revealer::system(),
             perf: crate::perf::Perf::new(Instant::now()),
         }
     }
@@ -199,6 +202,15 @@ impl Host {
     /// Returns whether anything was handed to another thread, i.e. whether a
     /// reply event is now in flight.
     fn dispatch(&mut self, now: f64) -> bool {
+        // A reveal finished on its worker: surface a failure toast on this frame.
+        // `poll` never blocks, so a stuck shell cannot stall the frame.
+        if let Some((path, ok)) = self.reveal.poll() {
+            if ok {
+                info!(path = %path.display(), "revealed in explorer");
+            } else {
+                self.app.reveal_failed(&path.to_string_lossy(), now);
+            }
+        }
         let mut sent = false;
         let commands = self.app.take_commands();
         for command in commands {
@@ -235,8 +247,10 @@ impl Host {
                     self.start_identification(id, path, now);
                 }
                 UiRequest::RevealTrack { path } => {
-                    if !reveal_in_explorer(Path::new(&path)) {
-                        self.app.reveal_failed(&path, now);
+                    // The shell call blocks for as long as Explorer takes, so it
+                    // runs on a worker (see reveal.rs); the frame only starts it.
+                    if !self.reveal.request(PathBuf::from(&path)) {
+                        tracing::debug!(%path, "a reveal is already in flight; request dropped");
                     }
                 }
             }
