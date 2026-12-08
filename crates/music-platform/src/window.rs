@@ -5,6 +5,7 @@
 
 use std::cell::Cell;
 use std::ffi::c_void;
+use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
@@ -13,15 +14,21 @@ use tracing::{debug, warn};
 use windows::core::{w, BOOL};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO,
+    BITMAPINFOHEADER, DIB_RGB_COLORS, HGDIOBJ,
+};
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, CreateIconFromResourceEx, DefWindowProcW, EnumWindows, GetWindowPlacement,
-    GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, HICON,
-    LR_DEFAULTCOLOR, SW_SHOWMAXIMIZED, WINDOWPLACEMENT, WM_DPICHANGED, WM_ENTERSIZEMOVE,
-    WM_EXITSIZEMOVE, WNDPROC,
+    CallWindowProcW, CreateIconFromResourceEx, DefWindowProcW, DestroyIcon, EnumWindows,
+    GetClassLongPtrW, GetIconInfo, GetWindowPlacement, GetWindowTextLengthW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, PrivateExtractIconsW,
+    SendMessageW, SetClassLongPtrW, GCLP_HICON, GCLP_HICONSM, HICON, ICONINFO, ICON_BIG,
+    ICON_SMALL, LR_DEFAULTCOLOR, SW_SHOWMAXIMIZED, WINDOWPLACEMENT, WM_DPICHANGED,
+    WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_GETICON, WM_SETICON, WNDPROC,
 };
 
 use crate::monitor::{MonitorList, Rect};
@@ -45,6 +52,14 @@ pub const DEFAULT_WINDOW_W: i32 = 720;
 pub const DEFAULT_WINDOW_H: i32 = 480;
 /// Fraction of the window that must land on some working area (P13.2 ②).
 pub const MIN_VISIBLE_FRACTION: f64 = 0.30;
+/// Hard sanity cap for one restored window edge, in physical pixels.
+///
+/// This is deliberately **not** the monitor work area: a user can resize a
+/// window larger than the screen (Windows permits it), and clamping to the
+/// work area silently changed the restored size on a 192-DPI secondary
+/// monitor (2773×1532 became 2560×1504). 16K still rejects absurd/corrupt
+/// state without breaking normal multi-monitor windows.
+const MAX_RESTORED_WINDOW_EDGE: i32 = 16_384;
 /// Title-bar height at 96 DPI; scaled for the monitor DPI.
 const TITLE_BAR_HEIGHT_AT_96: i32 = 32;
 
@@ -279,6 +294,284 @@ pub fn load_icon(bytes: &[u8]) -> Option<HICON> {
     }
 }
 
+/// Read the icon of `size` px embedded in a PE file as RGBA pixels.
+///
+/// This is the icon Explorer, shortcuts and a taskbar that misses `WM_SETICON`
+/// fall back to. If it is absent Windows shows its generic blank application
+/// icon, so the process E2E asserts it explicitly.
+pub fn icon_pixels_from_file(path: &Path, size: u32) -> Option<IconPixels> {
+    if size == 0 || size > 256 {
+        return None;
+    }
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    if wide.len() > 260 {
+        return None;
+    }
+    let mut file = [0u16; 260];
+    file[..wide.len()].copy_from_slice(&wide);
+    let mut icons = [HICON::default(); 1];
+    // SAFETY: `file` is a NUL-terminated path in the fixed array the API wants,
+    // and `icons` has exactly one slot for the one requested icon.
+    let count = unsafe {
+        PrivateExtractIconsW(
+            &file,
+            0,
+            size as i32,
+            size as i32,
+            Some(&mut icons),
+            None,
+            0,
+        )
+    };
+    if count == 0 || icons[0].0.is_null() {
+        return None;
+    }
+    let pixels = icon_pixels_from_handle(icons[0].0 as usize);
+    // SAFETY: PrivateExtractIconsW returns an icon owned by the caller.
+    unsafe {
+        let _ = DestroyIcon(icons[0]);
+    }
+    pixels
+}
+
+/// Read the color bitmap of an HICON as RGBA pixels.
+///
+/// Used by the process E2E test to prove that the taskbar is showing the
+/// embedded application icon rather than merely any non-null default icon.
+pub fn icon_pixels_from_handle(handle: usize) -> Option<IconPixels> {
+    if handle == 0 {
+        return None;
+    }
+    let mut info = ICONINFO::default();
+    // SAFETY: `handle` comes from WM_GETICON/GetClassLongPtrW for a live window.
+    unsafe { GetIconInfo(HICON(handle as *mut c_void), &mut info) }.ok()?;
+    let color = info.hbmColor;
+    let mask = info.hbmMask;
+    let result = (|| {
+        let mut bitmap = BITMAP::default();
+        // SAFETY: `color` is a live bitmap owned by this ICONINFO.
+        let read = unsafe {
+            GetObjectW(
+                HGDIOBJ(color.0),
+                std::mem::size_of::<BITMAP>() as i32,
+                Some((&mut bitmap as *mut BITMAP).cast::<c_void>()),
+            )
+        };
+        if read == 0 || bitmap.bmWidth <= 0 || bitmap.bmHeight <= 0 {
+            return None;
+        }
+        let width = bitmap.bmWidth;
+        let height = bitmap.bmHeight;
+        let mut bgra = vec![0u8; width as usize * height as usize * 4];
+        // SAFETY: the DC is process-local and deleted immediately after the read.
+        let dc = unsafe { CreateCompatibleDC(None) };
+        if dc.0.is_null() {
+            return None;
+        }
+        let mut header = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: 0,
+                biSizeImage: bgra.len() as u32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // SAFETY: `bgra` has room for `width * height` 32-bit pixels and `header`
+        // describes a top-down 32-bit DIB.
+        let copied = unsafe {
+            GetDIBits(
+                dc,
+                color,
+                0,
+                height as u32,
+                Some(bgra.as_mut_ptr().cast::<c_void>()),
+                &mut header,
+                DIB_RGB_COLORS,
+            )
+        };
+        let _ = unsafe { DeleteDC(dc) };
+        if copied != height {
+            return None;
+        }
+        let mut rgba = vec![0u8; bgra.len()];
+        for (src, dst) in bgra
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(rgba.as_chunks_mut::<4>().0.iter_mut())
+        {
+            dst.copy_from_slice(&[src[2], src[1], src[0], src[3]]);
+        }
+        Some(IconPixels {
+            rgba,
+            width: width as u32,
+            height: height as u32,
+        })
+    })();
+    // SAFETY: GetIconInfo gives the caller ownership of both bitmap handles.
+    unsafe {
+        let _ = DeleteObject(HGDIOBJ(color.0));
+        let _ = DeleteObject(HGDIOBJ(mask.0));
+    }
+    result
+}
+
+/// Decoded pixels for the first image in an ICO file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IconPixels {
+    pub rgba: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Decode the first 32-bit BI_RGB image in an ICO file into RGBA pixels.
+///
+/// eframe needs raw RGBA before the native window exists, while the Win32
+/// fallback needs the original ICO bytes. Decoding here keeps both paths on the
+/// same embedded asset without adding an image dependency to `music-app`.
+pub fn load_icon_pixels(bytes: &[u8]) -> Option<IconPixels> {
+    let (image, width, height) = icon_image(bytes)?;
+    let (width, height) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+    if width == 0 || height == 0 || image.len() < 40 {
+        return None;
+    }
+    let header_size = u32::from_le_bytes(image[0..4].try_into().ok()?) as usize;
+    if header_size < 40 || header_size > image.len() {
+        return None;
+    }
+    let dib_width = i32::from_le_bytes(image[4..8].try_into().ok()?);
+    let dib_height = i32::from_le_bytes(image[8..12].try_into().ok()?);
+    let planes = u16::from_le_bytes(image[12..14].try_into().ok()?);
+    let bit_count = u16::from_le_bytes(image[14..16].try_into().ok()?);
+    let compression = u32::from_le_bytes(image[16..20].try_into().ok()?);
+    if dib_width != width as i32
+        || dib_height != (height as i32).checked_mul(2)?
+        || planes != 1
+        || bit_count != 32
+        || compression != 0
+    {
+        return None;
+    }
+
+    let stride = width.checked_mul(4)? as usize;
+    let mask_stride = width.div_ceil(32) as usize * 4;
+    let pixels_offset = header_size;
+    let mask_offset = pixels_offset.checked_add(stride.checked_mul(height as usize)?)?;
+    let end = mask_offset.checked_add(mask_stride.checked_mul(height as usize)?)?;
+    if end > image.len() {
+        return None;
+    }
+
+    let mut rgba = vec![0u8; stride.checked_mul(height as usize)?];
+    for y in 0..height as usize {
+        // A positive DIB height is stored bottom-up; the ICO directory stores
+        // the undoubled height, so the second half of the DIB is the AND mask.
+        let src_y = height as usize - 1 - y;
+        for x in 0..width as usize {
+            let src = pixels_offset + src_y * stride + x * 4;
+            let mask = image[mask_offset + src_y * mask_stride + x / 8];
+            let alpha = if mask & (0x80 >> (x % 8)) != 0 {
+                0
+            } else {
+                image[src + 3]
+            };
+            let dst = y * stride + x * 4;
+            rgba[dst..dst + 4].copy_from_slice(&[
+                image[src + 2],
+                image[src + 1],
+                image[src],
+                alpha,
+            ]);
+        }
+    }
+    Some(IconPixels {
+        rgba,
+        width,
+        height,
+    })
+}
+
+/// Icon handles Windows currently associates with a window.
+///
+/// `big`/`small` are the per-window `WM_SETICON` icons used by the taskbar and
+/// title bar. `class_big`/`class_small` are the fallback icons stored on the
+/// window class. Keeping all four observable lets the process E2E test prove
+/// that the icon is installed before the window is ever activated.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WindowIcons {
+    pub big: usize,
+    pub small: usize,
+    pub class_big: usize,
+    pub class_small: usize,
+}
+
+/// Read the icon handles associated with `hwnd`. Zero means no icon is set.
+pub fn window_icons(hwnd: HWND) -> WindowIcons {
+    unsafe {
+        WindowIcons {
+            big: SendMessageW(
+                hwnd,
+                WM_GETICON,
+                Some(WPARAM(ICON_BIG as usize)),
+                Some(LPARAM(0)),
+            )
+            .0 as usize,
+            small: SendMessageW(
+                hwnd,
+                WM_GETICON,
+                Some(WPARAM(ICON_SMALL as usize)),
+                Some(LPARAM(0)),
+            )
+            .0 as usize,
+            class_big: GetClassLongPtrW(hwnd, GCLP_HICON),
+            class_small: GetClassLongPtrW(hwnd, GCLP_HICONSM),
+        }
+    }
+}
+
+/// [`window_icons`] for a handle stored as `usize` (see `instance.json`).
+pub fn window_icons_raw(hwnd: usize) -> Option<WindowIcons> {
+    if hwnd == 0 {
+        return None;
+    }
+    Some(window_icons(HWND(hwnd as *mut c_void)))
+}
+
+/// Install the same application icon for the taskbar, title bar and Alt-Tab.
+///
+/// This is deliberately done against the real HWND instead of relying on
+/// eframe's `GetActiveWindow`-based fallback: a window can be shown without
+/// activation (automation, focus-stealing prevention), and then that fallback
+/// never installs the large taskbar icon. The icon lives for the process
+/// lifetime, so neither the window nor its class outlives the allocation.
+pub fn set_window_icon(hwnd: HWND, icon: HICON) -> bool {
+    if icon.0.is_null() {
+        return false;
+    }
+    unsafe {
+        SetClassLongPtrW(hwnd, GCLP_HICON, icon.0 as isize);
+        SetClassLongPtrW(hwnd, GCLP_HICONSM, icon.0 as isize);
+        SendMessageW(
+            hwnd,
+            WM_SETICON,
+            Some(WPARAM(ICON_BIG as usize)),
+            Some(LPARAM(icon.0 as isize)),
+        );
+        SendMessageW(
+            hwnd,
+            WM_SETICON,
+            Some(WPARAM(ICON_SMALL as usize)),
+            Some(LPARAM(icon.0 as isize)),
+        );
+    }
+    true
+}
+
 /// Extract `(image_bytes, width, height)` from an ICO container.
 fn icon_image(bytes: &[u8]) -> Option<(&[u8], i32, i32)> {
     if bytes.len() < 6 + 16 {
@@ -368,7 +661,15 @@ pub fn restore_rect(
         rect = rect.scaled_for_dpi(state.window.dpi, target.dpi);
     }
     let (min_w, min_h) = min_window_size(target.dpi);
-    rect = rect.clamp_size(min_w, min_h, target.work.w, target.work.h);
+    // Preserve a window the user deliberately made larger than the work area.
+    // Only a corrupt/absurd saved edge is capped here; the work-area fit is
+    // applied if the window has to be recentered below.
+    rect = rect.clamp_size(
+        min_w,
+        min_h,
+        MAX_RESTORED_WINDOW_EDGE,
+        MAX_RESTORED_WINDOW_EDGE,
+    );
 
     if let Some((x, y)) = env_override {
         rect.x = x;
@@ -379,7 +680,11 @@ pub fn restore_rect(
     let title_bar = title_bar_height(target.dpi);
     let visible = monitors.visible_fraction(&rect) >= MIN_VISIBLE_FRACTION;
     if !visible || !monitors.title_bar_visible(&rect, title_bar) {
-        rect = rect.center_in(&target.work);
+        // Shrink to the work area before centering; otherwise a huge saved
+        // window would be "centered" with its title bar still off-screen.
+        rect = rect
+            .clamp_size(min_w, min_h, target.work.w, target.work.h)
+            .center_in(&target.work);
     }
 
     rect
@@ -669,6 +974,27 @@ mod tests {
         MonitorList::new(vec![primary(dpi), secondary(dpi)])
     }
 
+    /// The actual machine layout that exposed the secondary-monitor bug:
+    /// 2560×1440 @120 on the left, 2560×1600 @192 on the right.
+    fn two_high_dpi_secondary() -> MonitorList {
+        MonitorList::new(vec![
+            Monitor::new(
+                "PRIMARY",
+                Rect::new(0, 0, 2560, 1440),
+                Rect::new(0, 0, 2560, 1380),
+                120,
+                true,
+            ),
+            Monitor::new(
+                "SECONDARY",
+                Rect::new(2560, 0, 2560, 1600),
+                Rect::new(2560, 0, 2560, 1504),
+                192,
+                false,
+            ),
+        ])
+    }
+
     fn state(x: i32, y: i32, w: u32, h: u32, dpi: u32, maximized: bool) -> StateFile {
         StateFile {
             version: 1,
@@ -748,11 +1074,25 @@ mod tests {
                 expected: Rect::new(100, 100, 900, 600),
             },
             Case {
-                name: "too large is clamped to the work area",
+                name: "a saved window larger than the work area is kept",
                 state: state(0, 0, 3000, 2000, 96, false),
                 monitors: two(96),
                 env: None,
-                expected: Rect::new(0, 0, 1920, 1040),
+                expected: Rect::new(0, 0, 3000, 2000),
+            },
+            Case {
+                name: "a 192-DPI secondary keeps its saved 2773x1532 window",
+                state: state(3009, 209, 2773, 1532, 192, false),
+                monitors: two_high_dpi_secondary(),
+                env: None,
+                expected: Rect::new(3009, 209, 2773, 1532),
+            },
+            Case {
+                name: "an oversized mostly off-screen window recenters into the work area",
+                state: state(5000, 100, 3000, 2000, 96, false),
+                monitors: two(96),
+                env: None,
+                expected: Rect::new(1920, 0, 1280, 760),
             },
             Case {
                 name: "DPI change scales the window size",
@@ -882,6 +1222,71 @@ mod tests {
         assert_eq!(min_window_size(144), (1080, 720));
         assert_eq!(min_window_size(192), (1440, 960));
         assert_eq!(min_window_size(0), (720, 480));
+    }
+
+    #[test]
+    fn icon_pixels_are_converted_from_bgra_to_rgba() {
+        let mut bytes = vec![0u8; 6 + 16 + 40 + 4 + 4];
+        bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
+        bytes[4..6].copy_from_slice(&1u16.to_le_bytes());
+        bytes[6] = 1;
+        bytes[7] = 1;
+        bytes[10..12].copy_from_slice(&1u16.to_le_bytes());
+        bytes[12..14].copy_from_slice(&32u16.to_le_bytes());
+        bytes[14..18].copy_from_slice(&48u32.to_le_bytes());
+        bytes[18..22].copy_from_slice(&22u32.to_le_bytes());
+        let dib = &mut bytes[22..];
+        dib[0..4].copy_from_slice(&40u32.to_le_bytes());
+        dib[4..8].copy_from_slice(&1i32.to_le_bytes());
+        dib[8..12].copy_from_slice(&2i32.to_le_bytes());
+        dib[12..14].copy_from_slice(&1u16.to_le_bytes());
+        dib[14..16].copy_from_slice(&32u16.to_le_bytes());
+        dib[40..44].copy_from_slice(&[10, 20, 30, 255]);
+        assert_eq!(
+            load_icon_pixels(&bytes),
+            Some(IconPixels {
+                rgba: vec![30, 20, 10, 255],
+                width: 1,
+                height: 1,
+            })
+        );
+
+        // A set AND-mask bit means transparent, regardless of the color alpha.
+        bytes[22 + 44] = 0x80;
+        assert_eq!(
+            load_icon_pixels(&bytes).expect("masked icon").rgba,
+            vec![30, 20, 10, 0]
+        );
+    }
+
+    #[test]
+    fn embedded_icon_decodes_to_rgba() {
+        let pixels = load_icon_pixels(include_bytes!("../../music-app/assets/icon.ico"))
+            .expect("embedded application icon");
+        assert_eq!((pixels.width, pixels.height), (32, 32));
+        assert_eq!(pixels.rgba.len(), 32 * 32 * 4);
+        assert!(pixels
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[3] == 0));
+        assert!(pixels
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[3] == 255));
+    }
+
+    #[test]
+    fn icon_handle_pixels_match_the_embedded_icon() {
+        let bytes = include_bytes!("../../music-app/assets/icon.ico");
+        let expected = load_icon_pixels(bytes).expect("embedded application icon");
+        let icon = load_icon(bytes).expect("embedded application HICON");
+        let actual = icon_pixels_from_handle(icon.0 as usize).expect("HICON pixels");
+        assert_eq!(actual, expected);
+        unsafe { DestroyIcon(icon) }.expect("destroy test icon");
     }
 
     #[test]

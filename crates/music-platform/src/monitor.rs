@@ -75,8 +75,9 @@ impl Rect {
             && (y as i64) < self.bottom()
     }
 
-    /// Clamp width/height into `[min_w, max_w]` / `[min_h, max_h]` and never
-    /// exceed the work area. Position is left alone.
+    /// Clamp width/height into the explicit `[min,max]` bounds; position is
+    /// left alone. The caller decides whether `max` is the work area (the
+    /// recenter path) or the restore safety cap (a visible saved window).
     pub fn clamp_size(&self, min_w: i32, min_h: i32, max_w: i32, max_h: i32) -> Rect {
         let max_w = max_w.max(1);
         let max_h = max_h.max(1);

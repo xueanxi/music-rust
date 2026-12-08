@@ -654,13 +654,16 @@ RPC_E_CHANGED_MODE`（T09 实测）。因此 `playback_thread::spawn` 接收的�
 ### 10.2 窗口
 
 - 深色标题栏：`DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE=20, &1, 4)`；`WM_SETTINGCHANGE` 时重设。
-- 图标：`include_bytes!` 的 32×32 ICO。
+- 图标：`crates/music-app/assets/icon.ico` 是 16–256 px 的多尺寸 ICO；`app.rc` 在构建期由 `embed-resource` 通过 `llvm-rc` 把它写入 PE 的 `RT_GROUP_ICON`/`RT_ICON`。不要省略 exe 资源：任务栏固定项、快捷方式，以及任务栏在拿不到窗口大图标时都会回退到 exe 图标，缺资源就会显示 Windows 默认空白图标。运行时窗口创建前用 `ViewportBuilder::with_icon` 提供 RGBA，首帧拿到 HWND 后再用 `WM_SETICON` 显式补设大/小图标与类图标；不能只依赖 eframe 的运行时补设，它使用 `GetActiveWindow()`，窗口因焦点窃取防护或自动化而未激活时不会补上任务栏大图标。eframe 首帧的根窗口仍是隐藏的，`install_window` 必须枚举隐藏窗口并在显示前设置图标；否则 `WM_SETICON` 会晚于任务栏按钮创建，按钮可能一直保留默认大图标。
 - `AppUserModelID`：`SetCurrentProcessExplicitAppUserModelID("music-rust")`，保证任务栏分组独立。
 - 窗口标题：`迷你音乐`（`music_app::APP_NAME`）；标题栏/任务栏/Alt-Tab 都读它。`music-rust` 只保留为项目与系统身份（exe、数据目录、互斥体、AppUserModelID，见 P27）。
 - 定位文件：`reveal_in_explorer` 走 `ILCreateFromPathW` → `SHOpenFolderAndSelectItems` → `ILFree`；COM 用 `com::ComApartment` 初始化（与文件夹选择器共用同一守卫），不拼命令行、不 spawn `explorer.exe`。
 - DPI 感知必须早于枚举：`main` 第一件事是 `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)`。winit 只在 `EventLoop::new`（即 `eframe::run_native` 内部）才设置感知，晚于 `restore_rect`；不感知时 `EnumDisplayMonitors`/`GetDpiForMonitor` 把每台显示器都报成 96 DPI 并返回虚拟化坐标（本机 1000×700@120 曾被还原成 800×560，2026-12-01 实测）。
 - 单位换算式：物理矩形 + 目标显示器 DPI → 逻辑 pt 用 `rect_to_points`（`restore_rect` 已按目标 DPI 缩放矩形）；`with_min_inner_size` 用 720×480 **逻辑 pt**，物理最小值由 `min_window_size(dpi)` 给出。
-- 几何采样：**每帧** `GetWindowPlacement` + `GetDpiForWindow`（最大化/最小化时取 `rcNormalPosition`，空矩形丢弃），把 x/y/w/h/dpi/maximized 变化去抖 2 s 推给 backend，退出前强制推一次。只在启动时读一次会让跨屏拖拽的位置、尺寸、DPI 全部丢失，下次启动回到旧屏幕旧尺寸。
+- 几何采样：**每帧** `GetWindowPlacement` + `GetDpiForWindow`（最大化/最小化时取 `rcNormalPosition`，空矩形丢弃），把 x/y/w/h/dpi/maximized 变化去抖 2 s 推给 backend，退出前强制采样并同步泵一次 backend。只在启动时读一次会让跨屏拖拽的位置、尺寸、DPI 全部丢失，下次启动回到旧屏幕旧尺寸。
+- 关闭收尾：关闭帧先 `sync_window` + 强制 `UiState`，再发 `Shutdown`，随后同步调用 `App::pump_backend_for_shutdown()`。backend 的 `host_rx` 只在 UI 帧的 `drain_events` 里轮询；close 帧 `return` 后没有 UI 帧，若不显式泵，`UiState`/`Shutdown` 永远不被处理，`state.json` 会停在上一次 2 s 去抖的旧值（2026-12-08 实测“调整尺寸后立即关闭”保存旧尺寸）。
+- 恢复尺寸：可见窗口不按工作区截断，只保留 16384 物理像素的安全上限；只有可见面积 <30% 或标题栏不可见、需要强制居中时，才把尺寸收进工作区。2026-12-08 在 192 DPI 副屏上实测：用户保存的 `2773×1532` 曾被工作区上限 `2560×1504` 缩小，表现就是“副屏调整大小后下次启动不对”。
+- 启动二次落位：`place_window(saved)` 后必须读回实际矩形；winit 对 `WM_DPICHANGED` 采用保持**逻辑尺寸**的建议矩形，会把物理像素的 `1600×1000` 在 192 DPI 副屏上放大成 `2557×1596`。实际值不等于保存值就立刻再用保存的物理矩形落一次（P13.5）。主屏没有 DPI 变化，所以这个 bug 只在副屏出现。
 - 混合 DPI 拖动：winit 0.30 在 `WM_DPICHANGED` 里不用 `lParam` 的建议矩形，而是自己算尺寸再用 `MonitorFromWindow` + 1px nudge 把窗口推向它认定的显示器；跨 125%/200% 边界时这会留下骑跨边界的窗口并反复触发缩放（winit #4600/#4573/#4041）。`install_dpi_drag_fix` 子类化 wndproc：拖动期间（`WM_ENTERSIZEMOVE`..`WM_EXITSIZEMOVE`）把窗口摆回建议矩形，非拖动路径一律转发（decisions P13.3）。
 - 位置自检：创建后 `GetWindowRect`，若矩形与任何显示器工作区无交集 → 回退 720×480 居中（`MUSIC_WINDOW_POS` 存在时改为按 env 覆盖后重新自检一次）。
 

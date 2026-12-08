@@ -100,7 +100,23 @@ impl Host {
             return;
         }
         let e2e = self.config.e2e_dump.is_some();
-        if let Some(hwnd) = music_platform::find_window(self.pid, !e2e) {
+        // eframe creates the root viewport hidden and only shows it after the
+        // first frame. Enumerate hidden windows too: with `require_visible`
+        // the first `WM_SETICON` would arrive only after Windows had already
+        // built the taskbar button with the default large icon.
+        if let Some(hwnd) = music_platform::find_window(self.pid, false) {
+            // `with_icon` installs the small class icon before the first frame.
+            // Re-assert both sizes on the real HWND because eframe's own large
+            // icon fallback uses GetActiveWindow and never runs for a window
+            // shown without activation (focus-stealing prevention, E2E).
+            match music_platform::load_icon(include_bytes!("../assets/icon.ico")) {
+                Some(icon) => {
+                    if !music_platform::set_window_icon(hwnd, icon) {
+                        warn!("could not install the application window icon");
+                    }
+                }
+                None => warn!("could not load the embedded application icon"),
+            }
             let _ = music_platform::apply_dark_titlebar(hwnd);
             if e2e {
                 // Never let an automated run take focus from the user.
@@ -119,16 +135,25 @@ impl Host {
             // Points vs physical pixels: reassert the exact saved geometry.
             // A maximized window must keep its maximized flag, so never place
             // one with a normal rect.
+            let saved_rect = music_platform::Rect::new(
+                self.window.x,
+                self.window.y,
+                self.window.w as i32,
+                self.window.h as i32,
+            );
             if !self.maximized {
-                let _ = music_platform::place_window(
-                    hwnd,
-                    &music_platform::Rect::new(
-                        self.window.x,
-                        self.window.y,
-                        self.window.w as i32,
-                        self.window.h as i32,
-                    ),
-                );
+                let _ = music_platform::place_window(hwnd, &saved_rect);
+                // winit applies Windows' WM_DPICHANGED suggested rectangle,
+                // which preserves *logical* size; `state.json` is physical
+                // (P13.1). Moving an already-sized window to a 192-DPI
+                // secondary therefore scaled 1600×1000 to 2557×1596 on
+                // reopen. Once the new DPI is active, put the saved physical
+                // rect back.
+                if let Some(actual) = music_platform::window_placement(hwnd) {
+                    if actual.rect != saved_rect {
+                        let _ = music_platform::place_window(hwnd, &saved_rect);
+                    }
+                }
             }
             // Read back what the window really is: `place_window` can land on
             // another monitor with a different DPI, and Windows then applies
@@ -467,6 +492,10 @@ impl Host {
 
         let (ack_tx, ack_rx) = crossbeam_channel::bounded(1);
         let _ = self.host_tx.send(HostRequest::Shutdown(ack_tx));
+        // No UI frame follows the close request, so nobody would otherwise
+        // drain `UiState`/`Shutdown` from the backend channel. Pump it once
+        // here; the Shutdown handler flushes both files synchronously.
+        self.app.pump_backend_for_shutdown();
         let _ = ack_rx.recv_timeout(Duration::from_secs(1));
 
         if let Some(playback) = self.playback.take() {
@@ -594,6 +623,13 @@ pub fn run(config: AppConfig) -> eframe::Result {
         .map_or(DEFAULT_DPI, |monitor| monitor.dpi)
         .max(96);
     let (px, py, pw, ph) = music_platform::rect_to_points(&rect, target_dpi);
+    let icon_pixels = music_platform::load_icon_pixels(include_bytes!("../assets/icon.ico"))
+        .expect("embedded application icon must be a 32-bit ICO");
+    let icon = egui::IconData {
+        rgba: icon_pixels.rgba,
+        width: icon_pixels.width,
+        height: icon_pixels.height,
+    };
     let mut viewport = egui::ViewportBuilder::default()
         .with_position(egui::pos2(px, py))
         .with_inner_size(egui::vec2(pw, ph))
@@ -604,6 +640,7 @@ pub fn run(config: AppConfig) -> eframe::Result {
             music_platform::MIN_WINDOW_POINTS_H as f32,
         ))
         .with_title(crate::APP_NAME)
+        .with_icon(icon)
         .with_visible(true);
     if state.maximized && config.window_pos.is_none() {
         viewport = viewport.with_maximized(true);

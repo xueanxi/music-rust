@@ -105,7 +105,7 @@ E1 断言 `row_count == 13`，逐行比对 title/artist/problem；时长由 code
 
 ## 6. E2E（进程级）
 
-`crates/music-app/tests/e2e.rs`（7 个用例，串行执行，实测总耗时 < 25 s）：
+`crates/music-app/tests/e2e.rs`（8 个用例，串行执行，实测总耗时 < 30 s）：
 
 ```
 for each scenario:
@@ -119,7 +119,7 @@ for each scenario:
   PostMessageW(hwnd, WM_CLOSE) → 等待退出 ≤20 s，exit code 0
 ```
 
-**串行**：全局单实例互斥体是 per user 的，七条 E2E 在默认 `cargo test --workspace` 的并行 libtest 下会互相抢占。`e2e.rs` 用进程内 `E2E_LOCK` 串行化；`-E2E` 另外传 `--test-threads=1`。
+**串行**：全局单实例互斥体是 per user 的，八条 E2E 在默认 `cargo test --workspace` 的并行 libtest 下会互相抢占。`e2e.rs` 用进程内 `E2E_LOCK` 串行化；`-E2E` 另外传 `--test-threads=1`。
 
 **焦点安全**：仅“放在屏幕外”并不等于不抢焦点——创建可见窗口本身会激活它。E2E 模式下：
 1. `ViewportBuilder::with_position(-3000,0)` 创建，窗口从第一帧起就在屏幕外；
@@ -135,11 +135,12 @@ for each scenario:
 | E1 | 导入文件夹 | **自动**：13 行；title/duration 与 §3.3 一致（`12-bad-id3` 为 `meta_unreadable`）；`scan.scanning == false`；关停后 `library.json` 有 13 条且时长已落盘 |
 | E2 | 播放 | **自动**：`MUSIC_E2E_AUTOPLAY=1` + 长曲（`raw/test2.mp3`，262 s）→ `state == Playing`、`position_ms > 100`、`current == Some(0)`；0.52 s 夹具会在两次快照之间播完，不能用于该断言 |
 | E3 | 收藏 | kittest 覆盖点击切换；**重启后仍收藏**仍为手工（MC-2） |
-| E4 | 重启恢复 | **部分自动**：`window_rect` 与 `MUSIC_WINDOW_POS` 一致（物理像素）；queue/volume 恢复仍为手工（MC-3） |
+| E4 | 重启恢复 | **窗口几何自动**：移动/缩放后**立即关闭（不等 2 s 防抖）**，`state.json` 也必须精确记录 `x/y/w/h`；同一数据目录二次启动后外框尺寸恢复为保存值（测试用 `MUSIC_WINDOW_POS` 保持离屏，位置/多屏/DPI 换算由 `restore_rect` 表驱动单测覆盖；副屏上大于工作区的保存尺寸也不会被截断，192 DPI 启动落位后会读回并按保存的物理尺寸二次校正）；queue/volume 恢复仍为手工（MC-3） |
 | E5 | 缺失与清理 | **部分自动**：不存在的文件夹 → `scan.failed_folders == 1`、toast「文件夹无法访问」、进程仍可用；删单文件后的 `missing` 行/清理为手工（MC-4） |
 | E6 | 单实例 | **自动**：第二个进程在 10 s 内以 0 退出，第一个仍存活 |
 | E7 | WAV | **自动**：临时目录写 2 s PCM16 WAV → 扫描 1 行、`duration_text == "0:02"`、autoplay 播放且 `position_ms > 200`，关停后 `library.json` 时长在 1.9–2.1 s |
 | E8 | WMA | **自动**：3 s WMA 夹具（`tests/fixtures/wma/tone.wma`，MF 编码）→ 扫描 1 行、`0:03`、autoplay 播放，关停后时长在 2.9–3.2 s |
+| E9 | 任务栏图标 | **自动**：窗口离屏且不激活 → `WM_GETICON` 大/小与类图标均非空，大图标位图与嵌入 ICO 逐像素一致；`music-rust.exe` 的 PE 图标资源也与嵌入 ICO 逐像素一致；300 ms 后句柄不变，证明后续帧不会覆盖回默认图标 |
 
 `MUSIC_E2E_AUTOPLAY=<行号>` 是第二个、也是最后一个测试钩子（`MUSIC_E2E_DUMP` 或
 `MUSIC_PERF=1` 时生效），用于在无输入注入能力的前提下触发播放。
@@ -185,7 +186,7 @@ for each scenario:
 
 - [ ] `tools/verify.ps1` 全绿（fmt/clippy/test/coverage）
 - [ ] 白名单文件 100%，全局 lines ≥ 90%
-- [ ] 七条 E2E 全绿，且运行期间 `window_rect.right <= 0`
+- [ ] 八条 E2E 全绿，且运行期间 `window_rect.right <= 0`
 - [ ] kittest 交互用例全绿；三张离屏截图人工确认中文与版式
 - [ ] `tools/mem-baseline.ps1` 稳态 ≤ 50 MB、峰值 ≤ 80 MB，写入 `docs/memory-log.md`
 - [ ] 性能预算六项达标

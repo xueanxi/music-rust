@@ -613,6 +613,13 @@ impl App {
         }
     }
 
+    /// Consume the final `UiState`/`Shutdown` queued by the host even though
+    /// the closing frame will not run another UI tick. `drain_events` ends with
+    /// `poll_host`, which performs the synchronous persist flush.
+    pub fn pump_backend_for_shutdown(&mut self) {
+        let _ = self.backend.drain_events();
+    }
+
     fn pump_backend(&mut self, now: f64) {
         let events = self.backend.drain_events();
         for event in events {

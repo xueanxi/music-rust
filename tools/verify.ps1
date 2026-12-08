@@ -12,7 +12,7 @@
       -Quick      metadata + fmt + clippy
       -Full       metadata + fmt + clippy + test + coverage
       -Coverage   coverage only
-      -E2E        the four process-level scenarios (music-app/tests/e2e.rs)
+      -E2E        the process-level scenarios (music-app/tests/e2e.rs)
       -Mem        desktop memory baseline (release, off-screen window)
 
 .EXIT CODES

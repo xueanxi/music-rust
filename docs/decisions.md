@@ -75,8 +75,10 @@ v1 经 42 条评审（13 BLOCKER / 21 MAJOR / 8 MINOR），本版逐条处置：
 | **P12.1** | 「移除文件夹」「清理失效项」**只能修改 `data/library.json`**；`music-core` 不依赖任何文件删除/写入 API（`walkdir` 与 `File::open` 只读）。由 `remove_folder_leaves_disk_untouched` 测试（前后 sha256 清单比对）保证 |
 | **P13** | 退出恢复：队列、当前曲目（进度归零）、音量、静音、排序、窗口位置/尺寸/最大化；**不自动播放** |
 | **P13.1** | `state.json` 与 Win32 一律**物理像素**；`ui.md` 的尺寸是逻辑 pt；换算只发生在 `music-platform/src/window.rs`（`dpi_to_scale` / `rect_to_points` / `min_window_size`） |
-| **P13.2** | 窗口恢复判定表：① 上次最大化 → 以最大化恢复，忽略矩形；② 否则矩形与所有显示器工作区求交，交面积 <30% 或标题栏不可见 → 平移到最近显示器居中；③ w/h clamp 到目标显示器 DPI 下的 720×480 **逻辑 pt**（120 DPI → 900×600，192 DPI → 1440×960），且不超过工作区；④ 恢复后 `GetWindowRect` 自检，失败回退 720×480 居中。`MUSIC_WINDOW_POS` 若存在，**在读取 state 之后覆盖位置**（物理像素），并跳过自检回退 |
+| **P13.2** | 窗口恢复判定表：① 上次最大化 → 以最大化恢复，忽略矩形；② 否则矩形与所有显示器工作区求交，交面积 <30% 或标题栏不可见 → 先按工作区收缩尺寸，再平移到最近显示器居中（保证居中后标题栏仍可见）；③ 可见窗口的 w/h 先按目标显示器 DPI 把 720×480 **逻辑 pt** 作为最小值（120 DPI → 900×600，192 DPI → 1440×960），再以 16384 **物理像素**为安全上限；**不按工作区截断**，否则副屏 192 DPI 上保存的 2773×1532 会在重启时被缩成 2560×1504；④ 恢复后 `GetWindowRect` 自检，失败回退 720×480 居中。`MUSIC_WINDOW_POS` 若存在，**在读取 state 之后覆盖位置**（物理像素），并跳过自检回退 |
 | **P13.3** | 混合 DPI 拖拽：winit 0.30 的 `WM_DPICHANGED` 处理按自己算的矩形 + `MonitorFromWindow` nudge 重摆窗口，跨 125%/200% 边界时会让窗口骑跨边界并反复触发缩放（winit #4600 / #4573 / #4041，0.30.13 未修）。`music-platform::install_dpi_drag_fix` 对主窗口做 wndproc 子类化，**仅在拖动期间**（`WM_ENTERSIZEMOVE`..`WM_EXITSIZEMOVE`）把窗口摆回 `lParam` 的建议矩形（Microsoft 的 `WM_DPICHANGED` 契约）；非拖动路径（`place_window`、恢复、`MUSIC_WINDOW_POS`）不改行为 |
+| **P13.4** | 关闭时的最终 `UiState`/`Shutdown` **不能只投递到 backend channel**：backend 的 `host_rx` 只在 UI 帧的 `drain_events` 里轮询，close 帧 `return` 后不会再有帧。`Host::shutdown` 必须在发送后同步调用 `App::pump_backend_for_shutdown()`，让 `Shutdown` 的同步 flush 真正执行；否则“调整尺寸后立即关闭”会保存上一次 2 s 去抖的旧尺寸（2026-12-08 E2E 实测） |
+| **P13.5** | 启动恢复必须**二次落位**：`state.json` 是物理像素，而 winit 对 `WM_DPICHANGED` 采用 Windows 的“保持逻辑尺寸”建议矩形；在 192 DPI 副屏上启动时会把已保存的 `1600×1000` 再乘 192/120，变成 `2557×1596`（主屏无 DPI 变化所以正常）。`install_window` 在 `place_window(saved)` 后读回实际矩形，若与保存值不同，立刻再用保存的物理矩形 `place_window` 一次 |
 | **P14** | 关闭窗口即退出，无托盘、无驻留 |
 | **P15** | 单实例，键为 `Local\music-rust-{sha1(data_dir)}`；细节见 T18 |
 | **P16** | `TrackId` = 规范化路径键，规则见 §4.1；它是 index / favorites / queue 的唯一主键 |

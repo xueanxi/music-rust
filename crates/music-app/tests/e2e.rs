@@ -5,6 +5,8 @@
 //! They drive the app through files (`library.json` in, `E2eSnapshot` and
 //! `state.json` out) and close it with `WM_CLOSE` — never with synthetic input.
 
+#![windows_subsystem = "windows"]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -450,7 +452,8 @@ fn missing_folder_is_reported_but_the_app_stays_usable() {
     assert_eq!(app_count(&dir), 0);
 }
 
-/// A window moved/resized at runtime must reach `state.json`.
+/// A window moved/resized at runtime must reach `state.json` and be restored
+/// by the next process.
 ///
 /// Regression for the multi-monitor bug: the host read the window geometry once
 /// at startup, so every later move/resize (including a drag to the other
@@ -458,7 +461,7 @@ fn missing_folder_is_reported_but_the_app_stays_usable() {
 /// the old screen at the old size. Everything here stays off-screen
 /// (x = -3000, right edge = -1900).
 #[test]
-fn window_geometry_is_persisted_after_a_move_and_resize() {
+fn window_geometry_is_saved_and_restored_after_restart() {
     let _serial = serial();
 
     // This test process is DPI-unaware by default, and Windows virtualizes
@@ -489,25 +492,82 @@ fn window_geometry_is_persisted_after_a_move_and_resize() {
     });
     assert!(moved.window_rect[2] <= 0, "window on a visible monitor");
 
-    // `push_ui_state` is debounced to 2 s, so allow the first push to catch up.
-    let start = Instant::now();
-    loop {
-        let saved = fs::read(dir.join("data/state.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<music_core::StateFile>(&bytes).ok());
-        if let Some(saved) = saved {
-            if saved.window.w == 1100 && saved.window.h == 650 {
-                assert_eq!(saved.window.x, -3000);
-                assert_eq!(saved.window.y, 0);
-                break;
-            }
-        }
-        assert!(
-            start.elapsed() < TIMEOUT,
-            "state.json never recorded the resized window"
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    // Do not wait for the 2 s UI-state debounce: closing immediately after a
+    // resize must still flush the geometry. The host used to post the final
+    // UiState/Shutdown into the backend channel, but the backend is only
+    // pumped by UI frames, so the close frame exited before either was read.
+    let status = app.close();
+    assert!(status.success(), "exit status {status}");
+
+    let saved: music_core::StateFile = serde_json::from_slice(
+        &fs::read(dir.join("data/state.json")).expect("state.json after close"),
+    )
+    .expect("state.json");
+    assert_eq!((saved.window.w, saved.window.h), (1100, 650));
+    assert_eq!((saved.window.x, saved.window.y), (-3000, 0));
+
+    // Same data dir, new process. Keep it off-screen with MUSIC_WINDOW_POS;
+    // `place_window` re-applies the saved outer rect on the first frame.
+    let mut reopened = spawn(&dir);
+    let restored = reopened.wait_for("restored window", |snapshot| {
+        snapshot.window_rect[2] < 0
+            && snapshot.window_rect[2] - snapshot.window_rect[0] == 1100
+            && snapshot.window_rect[3] - snapshot.window_rect[1] == 650
+    });
+    assert_eq!(
+        restored.window_rect,
+        [-3000, 0, -1900, 650],
+        "the restarted window did not restore the saved outer rect"
+    );
+    let status = reopened.close();
+    assert!(status.success(), "restart exit status {status}");
+}
+
+#[test]
+fn taskbar_icon_is_installed_without_window_activation() {
+    let _serial = serial();
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dir = temp.path().join("icon");
+    fs::create_dir_all(dir.join("data")).expect("data");
+    fs::write(dir.join("data/library.json"), library_json(&[])).expect("library.json");
+
+    let mut app = spawn(&dir);
+    let snapshot = app.wait_for("icon window", |snapshot| snapshot.window_rect[2] < 0);
+    assert!(snapshot.window_rect[2] <= 0, "window on a visible monitor");
+
+    let info = music_platform::read_instance(&dir.join("data")).expect("instance.json");
+    let icons = music_platform::window_icons_raw(info.hwnd).expect("window icon query");
+    assert_ne!(icons.big, 0, "taskbar (large) icon is missing: {icons:?}");
+    assert_ne!(
+        icons.small, 0,
+        "title bar/Alt-Tab (small) icon is missing: {icons:?}"
+    );
+    assert_ne!(icons.class_big, 0, "large class icon is missing: {icons:?}");
+    assert_ne!(
+        icons.class_small, 0,
+        "small class icon is missing: {icons:?}"
+    );
+    let expected = music_platform::load_icon_pixels(include_bytes!("../assets/icon.ico"))
+        .expect("embedded application icon must decode");
+    let actual = music_platform::icon_pixels_from_handle(icons.big)
+        .expect("taskbar icon bitmap must be readable");
+    assert_eq!(actual, expected, "taskbar is not showing the app icon");
+    let exe_icon =
+        music_platform::icon_pixels_from_file(Path::new(env!("CARGO_BIN_EXE_music-rust")), 32)
+            .expect("music-rust.exe must embed the application icon");
+    assert_eq!(
+        exe_icon, expected,
+        "the exe icon resource is not the application icon"
+    );
+
+    // eframe retries its own icon setter on later frames. Make sure that path
+    // cannot replace the explicitly installed icon with the default/empty one.
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        music_platform::window_icons_raw(info.hwnd),
+        Some(icons),
+        "window icons changed after the first frames"
+    );
 
     let status = app.close();
     assert!(status.success(), "exit status {status}");

@@ -131,7 +131,7 @@ docs/               决策、架构、界面、测试与基线记录
 
 - **测试**：`cargo test --workspace`；全局行覆盖率门禁 ≥ 90%，最近入仓基线 **91.51%**（6251 行）。
 - **白名单**：`music-core` 的 7 个核心文件要求逐文件 100% 行覆盖。
-- **E2E**：7 条进程级用例，启动真实 exe、用快照文件驱动，窗口始终在屏幕外。
+- **E2E**：8 条进程级用例，启动真实 exe、用快照文件驱动，窗口始终在屏幕外。
 - **性能**（i7-12700H、release、离屏、5000 首）：冷启动 359 ms、扫描 749 ms、
   点击出声 100 ms、seek 32 ms、保存 24 ms。
 - **内存**：目标稳态 ≤ 50 MB、峰值 ≤ 80 MB。实测 900×600 空库 48.14 MB / 峰值 51.02 MB；
@@ -144,7 +144,7 @@ docs/               决策、架构、界面、测试与基线记录
 ```powershell
 tools/verify.ps1            # fmt + clippy + test
 tools/verify.ps1 -Full      # 上面 + 覆盖率门禁
-tools/verify.ps1 -E2E       # 7 条进程级 E2E
+tools/verify.ps1 -E2E       # 8 条进程级 E2E
 tools/verify.ps1 -Mem       # 内存基线（离屏）
 tools/perf.ps1              # 五项性能预算
 ```

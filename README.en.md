@@ -152,7 +152,7 @@ a record behind it.
 - **Tests** — `cargo test --workspace`; the global line-coverage gate is ≥ 90%, with the most
   recent committed baseline at **91.51%** (6,251 lines).
 - **Whitelist** — 7 core `music-core` files must each stay at 100% line coverage.
-- **E2E** — 7 process-level scenarios launch the real exe, driven by snapshot files, with the
+- **E2E** — 8 process-level scenarios launch the real exe, driven by snapshot files, with the
   window always off-screen.
 - **Performance** (i7-12700H, release, off-screen, 5,000 tracks) — cold start 359 ms,
   scan 749 ms, click-to-sound 100 ms, seek 32 ms, save 24 ms.
@@ -167,7 +167,7 @@ Full records: [docs/memory-log.md](docs/memory-log.md) and [docs/perf-log.md](do
 ```powershell
 tools/verify.ps1            # fmt + clippy + test
 tools/verify.ps1 -Full      # the above + coverage gate
-tools/verify.ps1 -E2E       # 7 process-level E2E scenarios
+tools/verify.ps1 -E2E       # 8 process-level E2E scenarios
 tools/verify.ps1 -Mem       # memory baseline (off-screen)
 tools/perf.ps1              # five performance budgets
 ```
