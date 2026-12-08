@@ -2018,7 +2018,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "music-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "crossbeam-channel",
  "eframe",
@@ -2040,7 +2040,7 @@ dependencies = [
 
 [[package]]
 name = "music-codec"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "encoding_rs",
  "id3",
@@ -2052,7 +2052,7 @@ dependencies = [
 
 [[package]]
 name = "music-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "crossbeam-channel",
  "proptest",
@@ -2067,7 +2067,7 @@ dependencies = [
 
 [[package]]
 name = "music-platform"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "memmap2",
  "music-core",

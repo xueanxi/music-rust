@@ -20,7 +20,7 @@
 应用显示名是「迷你音乐」（窗口标题 / 任务栏 / Alt-Tab）；`music-rust` 是项目名，
 仓库、crate、可执行文件 `music-rust.exe` 与数据目录都沿用这个名字。
 
-当前版本 `0.1.0`；v1 功能集已完成（含 WAV / WMA 支持）。
+当前版本 `0.1.1`；v1 功能集已完成（含 WAV / WMA 支持）。
 
 ## 功能
 
@@ -40,7 +40,7 @@
 
 **预编译包（推荐）**
 
-从 [Releases](../../releases) 下载 `music-rust-v0.1.0-windows-x64.zip`，解压到任意目录，
+从 [Releases](../../releases) 下载 `music-rust-v0.1.1-windows-x64.zip`，解压到任意目录，
 运行 `music-rust.exe`。这是便携版，不需要安装程序。
 
 **从源码构建**

@@ -25,7 +25,7 @@ The display name is 迷你音乐 (“Mini Music”); `music-rust` is the project
 repository, the crates, `music-rust.exe`, and the data directory. **The UI is currently
 Simplified Chinese only.**
 
-Current version: `0.1.0`. The v1 feature set is complete, including WAV and WMA support.
+Current version: `0.1.1`. The v1 feature set is complete, including WAV and WMA support.
 
 ## Features
 
@@ -48,7 +48,7 @@ Current version: `0.1.0`. The v1 feature set is complete, including WAV and WMA 
 
 **Prebuilt package (recommended)**
 
-Download `music-rust-v0.1.0-windows-x64.zip` from [Releases](../../releases), unzip it anywhere,
+Download `music-rust-v0.1.1-windows-x64.zip` from [Releases](../../releases), unzip it anywhere,
 and run `music-rust.exe`. It is portable; there is no installer.
 
 **Build from source**
